@@ -94,16 +94,8 @@ def named_control(scope, name):
 
 
 def my_entries(page, profile_label, player):
-    link = named_control(page, re.compile(r"^My entries$", re.I))
-    if not link.count():
-        profile = named_control(page, re.compile(rf"^{re.escape(profile_label)}$", re.I) if profile_label else
-                                re.compile(rf"^(?:My profile|Profile|My account|Account|Account menu|{re.escape(player)})$", re.I))
-        if profile.count() != 1:
-            raise BrowserImportError("Profile menu not found. Sign in or set --profile-label to its visible label.")
-        profile.click()
-    link.first.wait_for(state="visible")
-    one(link, "My entries control").click()
-    page.get_by_role("heading", name=re.compile(r"^My entries$", re.I)).first.wait_for()
+    go(page, "https://www.tournamentsoftware.com/user/entries")
+    page.get_by_text("My entries", exact=True).filter(visible=True).first.wait_for()
     check_page(page)
 
 
@@ -218,7 +210,23 @@ def discover(page, year, profile_label, tournament_filter, player):
 
 def open_players(page, identifier, names, player):
     candidates = named_control(page, re.compile(r"^Players$", re.I))
-    one(candidates, "Players tab").click()
+    if candidates.count() == 1:
+        candidates.click()
+    else:
+        links = set()
+        for link in visible_links(page):
+            href = link["href"]
+            if not same_site(href):
+                continue
+            parsed = urlsplit(href)
+            path = parsed.path.lower().rstrip("/")
+            if path == f"/tournament/{identifier}/players":
+                links.add(href)
+            elif path == "/sport/players.aspx" and parse_qs(parsed.query).get("id", [""])[0].lower() == identifier:
+                links.add(href)
+        if len(links) != 1:
+            raise BrowserImportError("Could not identify a unique Players page.")
+        go(page, next(iter(links)))
     page.wait_for_load_state("domcontentloaded")
     check_page(page)
 
@@ -232,11 +240,13 @@ def open_players(page, identifier, names, player):
         field = visible(page_root(page).get_by_role(
             "textbox", name=re.compile(r"(?:search|find|filter).*players?|player.*(?:search|name)", re.I)
         ).or_(page_root(page).get_by_placeholder(re.compile(r"^Search players?$", re.I))))
+        surname = player.split(",")[0].strip() if "," in player else player.split()[-1]
         if field.count() == 1:
-            field.fill(player)
-        pattern = re.compile(r"^\s*(?:" + "|".join(re.escape(name) for name in names)
-                             + r")(?:\s+\[\d+(?:\/\d+)?\])?\s*$", re.I)
-        visible(page_root(page).get_by_role("link", name=pattern)).first.wait_for()
+            field.fill(surname)
+        for attempt in range(30):
+            if player_links():
+                break
+            page.wait_for_timeout(500)
         links = player_links()
     if len(links) != 1:
         raise BrowserImportError("The Players tab did not identify exactly one matching player.")
@@ -459,11 +469,21 @@ def validate_scoring(match, consolation_games):
 
 
 def extract_results(page, names, points, consolation_games, tournament, identifier):
-    summary = re.compile(r"^Win[\s–\/-]+Loss\s+\d+\s*[-–]\s*\d+\s*\(\d+\)$", re.I)
-    page.get_by_text(summary).first.wait_for()
     check_page(page)
-    text = page.get_by_text(summary).first.inner_text()
-    wins, losses, played = map(int, re.findall(r"\d+", text))
+    summary = re.compile(
+        r"Win\s*[-–—/]?\s*Loss\s*:?\s*(\d+)\s*[-–—]\s*(\d+)\s*\(\s*(\d+)\s*\)", re.I
+    )
+    summaries = set()
+    for attempt in range(30):
+        summaries = set(summary.findall(page.locator("body").inner_text()))
+        if summaries:
+            break
+        page.wait_for_timeout(500)
+    if len(summaries) != 1:
+        raise BrowserImportError("Could not identify a unique win/loss summary.")
+    wins, losses, played = map(int, summaries.pop())
+    if wins + losses != played:
+        raise BrowserImportError("Invalid win/loss summary.")
     rows = page.evaluate(MATCH_ROWS)
     if any(row is None for row in rows):
         raise BrowserImportError("The match list contains an unrecognized result container.")

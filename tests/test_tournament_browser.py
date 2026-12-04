@@ -91,16 +91,16 @@ class BrowserWorkflowTests(unittest.TestCase):
         if path == "/":
             body = """
             <button aria-label="Account" onclick="document.querySelector('nav').hidden=false">Account</button>
-            <nav hidden><a href="/my-entries">My entries</a></nav>
+            <nav hidden><a href="/user/entries">My entries</a></nav>
             """
-        elif path == "/my-entries":
+        elif path == "/user/entries":
             body = """<h1>My entries</h1><select aria-label="Year"
-            onchange="location.href='/my-entries?year='+this.value">
+            onchange="location.href='/user/entries?year='+this.value">
             <option selected>2025</option><option>2026</option></select>"""
-        elif path == "/my-entries?year=2026":
+        elif path == "/user/entries?year=2026":
             body = (f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
-                    '<a href="/my-entries?year=2026&amp;page=2" rel="next">Next</a>')
-        elif path == "/my-entries?year=2026&page=2":
+                    '<a href="/user/entries?year=2026&amp;page=2" rel="next">Next</a>')
+        elif path == "/user/entries?year=2026&page=2":
             body = (f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
                     f'<a href="{OTHER}">Second event</a><button disabled>Next page</button>')
         elif path == OTHER:
@@ -147,8 +147,8 @@ class BrowserWorkflowTests(unittest.TestCase):
         self.assertEqual(report, expected)
         self.assertEqual(len(report["new_records"]), 11)
         self.assertEqual(plan(history + report["new_records"], feed, PLAYER)["new_records"], [])
-        self.assertEqual(self.visited, ["/", "/my-entries", "/my-entries?year=2026",
-                                       "/my-entries?year=2026&page=2", TOURNAMENT,
+        self.assertEqual(self.visited, ["/", "/user/entries", "/user/entries?year=2026",
+                                       "/user/entries?year=2026&page=2", TOURNAMENT,
                                        TOURNAMENT + "/players", TOURNAMENT + "/player/134",
                                        *(TOURNAMENT + f"/draw/{draw}" for draw in (19, 21, 23))])
 
