@@ -648,14 +648,25 @@ def validate_scoring(match, consolation_games):
 # the chronological list below it contains duplicate matches without round data.
 BRACKET_ROUNDS = r"""() => {
     const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
-    const roots = [...document.querySelectorAll(".bracket.js-bracket")].filter(shown);
     const lines = document.body.innerText.split(/\r?\n/).map(x => x.trim());
     const sizes = [...new Set(lines.filter(x => /^Size\s+\d+$/i.test(x)).map(x => +x.match(/\d+/)[0]))];
-    if (roots.length !== 1 || sizes.length !== 1 || !lines.some(x => /^Elimination$/i.test(x))) return null;
-    const root = roots[0];
-    const slides = [...root.querySelectorAll(".bracket-round__item")];
-    if (!slides.length || !slides.every(el => el.parentElement === slides[0].parentElement)) return null;
-    const columns = slides.map(slide => ({
+    const size = sizes.length === 1 ? sizes[0] : null;
+    const elimination = lines.some(x => /^Elimination$/i.test(x));
+    // The observed slides are siblings; do not assume a particular outer
+    // wrapper or require horizontal viewport visibility.
+    const slides = [...document.querySelectorAll("swiper-slide.bracket-round__item")].filter(shown);
+    const parents = [...new Set(slides.map(s => s.parentElement))];
+    const groups = parents.map(parent => slides.filter(s => s.parentElement === parent));
+    const diagnostics = {size, elimination, groups: groups.map(g => g.map(slide => ({
+        wrappers: slide.querySelectorAll(".bracket-round__match-group-wrapper").length,
+        matches: slide.querySelectorAll(".match").length
+    })))};
+    if (!size || !elimination) return {diagnostics};
+    const eligible = groups.filter(g => g.length === Math.log2(size) && g.every((slide,i) =>
+        slide.querySelectorAll(".bracket-round__match-group-wrapper").length === Math.max(1,size / 2**(i+2))
+        && slide.querySelectorAll(".match").length === size / 2**(i+1)));
+    if (eligible.length !== 1) return {diagnostics};
+    const columns = eligible[0].map(slide => ({
         x: slide.getBoundingClientRect().x,
         matches: [...slide.querySelectorAll(".match")].map(card => {
             const sides = [...card.querySelectorAll(".match__row-wrapper > .match__row")];
@@ -665,7 +676,7 @@ BRACKET_ROUNDS = r"""() => {
                     text: body ? body.innerText : ""};
         })
     }));
-    return {size:sizes[0], columns};
+    return {size, columns, diagnostics};
 }"""
 
 
@@ -713,10 +724,11 @@ def bracket_rounds(data, match):
 
 
 def read_bracket(page):
-    # Wait for all columns rather than for the account name or a header.
+    # Wait for the asynchronously rendered sibling slides, not the header.
+    data = None
     for attempt in range(20):
         data = page.evaluate(BRACKET_ROUNDS)
-        if data:
+        if data and data.get("columns"):
             size = data["size"]
             columns = data["columns"]
             if size > 1 and len(columns) == size.bit_length() - 1 and all(
@@ -724,8 +736,8 @@ def read_bracket(page):
             ):
                 print(f"Elimination bracket size {size}: {[len(c['matches']) for c in columns]} matches per round", file=sys.stderr)
                 return data
-        # If no bracket selector is present, allow asynchronous rendering.
         page.wait_for_timeout(500)
+    print(f"Bracket layout not recognized: {json.dumps((data or {}).get('diagnostics', {}))}", file=sys.stderr)
     return None
 
 
@@ -774,7 +786,7 @@ def extract_results(page, names, points, consolation_games, tournament, identifi
             go(page, href)
             if not related_page(page.url, identifier, DRAW):
                 raise BrowserImportError("The draw redirected away from the tournament draw.")
-            bracket = read_bracket(page) if page.get_by_text(re.compile(r"^Elimination$", re.I)).count() else None
+            bracket = read_bracket(page)
             draws[href] = (bracket, page.evaluate(DRAW_EVIDENCE))
         bracket, explicit = draws[href]
         stage = None
