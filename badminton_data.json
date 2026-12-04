@@ -1,5 +1,126 @@
 [
   {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "DXD",
+    "partner": "Ashlesha Atrey",
+    "round": "Round of 32",
+    "opponents": "Tue Le & Chonlakorn Rattanawong",
+    "score": "15-13, 15-8",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "DXD",
+    "partner": "Ashlesha Atrey",
+    "round": "Round of 16",
+    "opponents": "Logan Lu & Alice Luo",
+    "score": "16-14, 11-15, 15-13",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "DXD",
+    "partner": "Ashlesha Atrey",
+    "round": "Quarter final",
+    "opponents": "Nelson Kang & Regina Cheng",
+    "score": "15-11, 17-15",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "DXD",
+    "partner": "Ashlesha Atrey",
+    "round": "Semi final",
+    "opponents": "Yiming Shi & Yuyun Li",
+    "score": "15-12, 15-10",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "DXD",
+    "partner": "Ashlesha Atrey",
+    "round": "Final",
+    "opponents": "Huaixuan Zhu & Xinwu Liu",
+    "score": "13-15, 15-13, 7-15",
+    "result": "Loss"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMD",
+    "partner": "Abhiram Dronavalli",
+    "round": "Round of 32",
+    "opponents": "Mingzhi Chen & Yuanxi Li",
+    "score": "11-15, 15-13, 15-11",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMD",
+    "partner": "Abhiram Dronavalli",
+    "round": "Round of 16",
+    "opponents": "Hoang Pham & Johnson Tran",
+    "score": "15-11, 15-10",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMD",
+    "partner": "Abhiram Dronavalli",
+    "round": "Quarter final",
+    "opponents": "Zhiyang Qin & Hoilong Tam",
+    "score": "15-8, 9-15, 17-15",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMD",
+    "partner": "Abhiram Dronavalli",
+    "round": "Semi final",
+    "opponents": "Henry Thomas Cao & Sunny Liu",
+    "score": "4-15, 15-11, 9-15",
+    "result": "Loss"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMS",
+    "partner": "None",
+    "round": "Round of 64",
+    "opponents": "Elton Fong",
+    "score": "15-12, 15-5",
+    "result": "Win"
+  },
+  {
+    "tournament": "2026 HNDRD Bay Badminton Championships",
+    "date": "Nov 27 2026 to Nov 29 2026",
+    "location": "Milpitas, U.S.A.",
+    "event": "EMS",
+    "partner": "None",
+    "round": "Round of 32",
+    "opponents": "Jason Pang",
+    "score": "12-15, 8-15",
+    "result": "Loss"
+  },
+  {
     "tournament": "HNDRD Aggie Open '26",
     "date": "Nov 15 2026",
     "location": "Union City, U.S.A.",
