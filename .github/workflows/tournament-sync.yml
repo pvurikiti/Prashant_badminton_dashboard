@@ -64,6 +64,9 @@ jobs:
         run: |
           import sys
           import unittest
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd()))
 
           suite = unittest.defaultTestLoader.discover("tests")
           result = unittest.TextTestRunner(verbosity=2).run(suite)
