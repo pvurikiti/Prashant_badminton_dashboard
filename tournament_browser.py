@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 from sync_files import file_lock, private_profile_directory
 from sync_review import review
-from sync_results import MONTHS, clean, dataset_lock, name_key, plan, replace_dataset, round_label, score_label
+from sync_results import MONTHS, clean, dataset_lock, key, name_key, plan, replace_dataset, round_label, score_label
 
 HOME = "https://www.tournamentsoftware.com/"
 HOSTS = {"www.tournamentsoftware.com", "tournamentsoftware.com"}
@@ -453,21 +453,27 @@ def exact_round(evidence, match):
 # Schedule cards explicitly pair the event and stage in a header, e.g.
 # "Open MS • Round of 64". Use only the smallest visible card around its H2H.
 SCHEDULE_CARDS = r"""() => {
+    // Some schedules render players as plain text and H2H as an icon.
+    // Anchor to the visible event/round header rather than either link.
+    const root = document.querySelector("main") || document.body;
     const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
-    const anchors = el => [...el.querySelectorAll("a[href]")].filter(shown);
-    const player = a => /\/(?:tournament\/[^/]+\/player\/\d+|sport\/player\.aspx)\/?$/i.test(new URL(a.href).pathname);
-    const h2h = el => [...el.querySelectorAll("a,button,[role=button]")].filter(a => shown(a) && /^h2h$/i.test(a.innerText.trim()));
-    return h2h(document).flatMap(control => {
-        for (let el = control.parentElement; el && el !== document.body; el = el.parentElement) {
-            if (h2h(el).length !== 1) break;
-            const names = anchors(el).filter(player).map(a => a.innerText.trim());
-            if (![2, 4].includes(names.length)) continue;
-            const text = el.innerText;
-            if (!/[•·]\s*(?:(?:consolation|main draw)\s+)?(?:round\b|quarter|semi|final|group\b|[QSF]F\b|R\d+\b)/i.test(text))
-                continue;
-            return [{names, text}];
+    const stage = "(?:(?:consolation|main draw|finals bracket)\\s*[-:]?\\s*)?(?:round\\s+(?:of\\s+)?\\d+|quarter[ -]?finals?|semi[ -]?finals?|finals?|R(?:128|64|32|16)|QF|SF|F|group\\s+[A-Z0-9]+)(?:\\s+\\([^\\n]+\\))?";
+    const header = new RegExp("^([^\\n•·]{1,80}?)\\s*(?:[•·]\\s*|\\s+)" + "(" + stage + ")$", "i");
+    const nodes = [...root.querySelectorAll("*")].flatMap(el => {
+        if (!el.textContent || el.textContent.length > 200 || !shown(el)) return [];
+        const text = (el.innerText || "").trim();
+        const match = text.match(header);
+        return match ? [{el, event: match[1].trim(), stage: match[2].trim()}] : [];
+    });
+    const headers = nodes.filter(node => !nodes.some(other =>
+        other.el !== node.el && node.el.contains(other.el)));
+    return headers.map(node => {
+        let card = node.el;
+        for (let parent = card.parentElement; parent && parent !== root; parent = parent.parentElement) {
+            if (headers.some(other => other.el !== node.el && parent.contains(other.el))) break;
+            card = parent;
         }
-        return [];
+        return {event: node.event, stage: node.stage, text: card.innerText};
     });
 }"""
 
@@ -480,13 +486,45 @@ def event_key(value):
     return re.sub(r"[\W_]+", "", value.casefold())
 
 
+def text_roster_matches(text, match):
+    """Require every complete player name, with the same two team groupings."""
+    normalized = " " + key(text.replace("'", "").replace("’", "")) + " "
+    expected = match["side_a"] + match["side_b"]
+    found = []
+    for player in expected:
+        canonical = name_key(player)
+        words = canonical.split()
+        variants = {canonical}
+        if len(words) > 1:
+            variants.add(" ".join([words[-1], *words[:-1]]))
+        positions = {hit.start() for variant in variants
+                     for hit in re.finditer(r"(?<!\w)" + re.escape(variant) + r"(?!\w)", normalized)}
+        if len(positions) != 1:
+            return False
+        found.append((next(iter(positions)), player))
+    if len({position for position, _ in found}) != len(expected):
+        return False
+    ordered = [name for _, name in sorted(found)]
+    size = len(match["side_a"])
+    return roster_key([ordered[:size], ordered[size:]]) == roster_key([match["side_a"], match["side_b"]])
+
+
 def schedule_round(cards, match):
-    """Use an explicit event/stage and unique exact team pairing, never match order."""
+    """Use a unique explicit event/stage and exact team pairing, never match order."""
     wanted = roster_key([match["side_a"], match["side_b"]])
     size = len(match["side_a"])
     matching = []
     for card in cards:
-        names = card["names"]
+        if "event" in card and "stage" in card:
+            if event_key(card["event"]) != event_key(match["event"]):
+                continue
+            if not re.fullmatch(ROUND_PATTERN, card["stage"], re.I):
+                continue
+            if text_roster_matches(card["text"], match):
+                matching.append(round_label(card["stage"]))
+            continue
+        # Support the older structured evidence format used in fixtures.
+        names = card.get("names", [])
         if len(names) != size * 2 or roster_key([names[:size], names[size:]]) != wanted:
             continue
         headers = set()
@@ -535,7 +573,17 @@ def read_schedule(page, href, identifier, tournament):
         if not related_page(page.url, identifier, SCHEDULE):
             raise BrowserImportError("A schedule date redirected outside the tournament.")
         # Wait for the matching date heading, then read only rendered match cards.
-        daily = page.evaluate(SCHEDULE_CARDS)
+        daily = []
+        for attempt in range(10):
+            daily = page.evaluate(SCHEDULE_CARDS)
+            if daily:
+                break
+            page.wait_for_timeout(500)
+        if not daily:
+            lines = page.locator("body").inner_text().splitlines()
+            stage_lines = [line.strip()[:120] for line in lines
+                           if re.search(r"\b(?:round of|quarter.?final|semi.?final|final)\b", line, re.I)]
+            print(f"Visible round text samples: {stage_lines[:8]}", file=sys.stderr)
         print(f"Schedule {day}: {len(daily)} labeled match cards", file=sys.stderr)
         cards.extend(daily)
     return cards

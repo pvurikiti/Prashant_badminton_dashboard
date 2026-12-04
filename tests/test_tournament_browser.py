@@ -66,6 +66,15 @@ class BrowserParsingTests(unittest.TestCase):
         self.assertIsNone(schedule_round([{**card, "text": "EMD • Final"}], match))
         self.assertIsNone(schedule_round([{**card, "names": ["Opponent B", "Other", PLAYER, "Partner"]}], match))
 
+    def test_schedule_plain_text_names(self):
+        match = {"event": "EMD", "side_a": [PLAYER, "Partner Name"], "side_b": ["Opponent A", "Opponent B"]}
+        card = {"event": "EMD", "stage": "Semi final",
+                "text": "EMD • Semi final\nVurikiti, Prashant\nPartner Name\n15 15\nOpponent B\nOpponent A\n8 10"}
+        self.assertEqual(schedule_round([card], match), "Semi final")
+        self.assertIsNone(schedule_round([card, card], match))
+        self.assertIsNone(schedule_round([{**card, "text": card["text"].replace("Opponent A", "Opponent AA")}], match))
+        self.assertIsNone(schedule_round([{**card, "event": "DXD"}], match))
+
     def test_missing_winner_stops(self):
         row = {"event": "EMS", "players": [PLAYER, "Opponent"],
                "text": f"EMS\n{PLAYER}\nOpponent\n15–10 15–13\nH2H"}
