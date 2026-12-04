@@ -18,7 +18,7 @@ HOME = "https://www.tournamentsoftware.com/"
 HOSTS = {"www.tournamentsoftware.com", "tournamentsoftware.com"}
 PLAYER = re.compile(r"/(?:tournament/[^/]+/player/\d+|sport/player\.aspx)/?$", re.I)
 DRAW = re.compile(r"/(?:tournament/[^/]+/draw/\d+|sport/draw\.aspx)/?$", re.I)
-SCHEDULE = re.compile(r"/(?:tournament/[^/]+/matches|sport/matches\.aspx)/?$", re.I)
+SCHEDULE = re.compile(r"/(?:tournament/[^/]+/matches(?:/\d{8}|/\d{4}-\d{2}-\d{2})?|sport/matches\.aspx)/?$", re.I)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 NO_ENTRIES = re.compile(r"^(?:you (?:have|do not have) )?no entries(?: found)?[.!]?$", re.I)
 CHALLENGE = re.compile(r"^(?:access denied|forbidden|verify you are human|just a moment|"
@@ -520,7 +520,7 @@ def read_schedule(page, href, identifier, tournament):
         day = start + timedelta(days=offset)
         # The heading has the full date, while tabs have weekday/day/month.
         heading = re.compile(rf"^{day:%A},?\s+{day:%B}\s+0?{day.day},?\s+{day.year}$", re.I)
-        date_label = re.compile(rf"^(?:{day:%a}(?:{day:%A})?|{day:%A})\s+0?{day.day}\s+(?:{day:%b}|{day:%B})$", re.I)
+        date_label = re.compile(rf"^(?:{day:%a}|{day:%A})\s+0?{day.day}\s+(?:{day:%b}|{day:%B})$", re.I)
         current = page.get_by_text(heading).filter(visible=True)
         if not current.count():
             control = named_control(page, date_label)
@@ -593,8 +593,11 @@ def extract_results(page, names, points, consolation_games, tournament, identifi
         raise BrowserImportError("Parsed results disagree with the player's published win/loss totals.")
     href = schedule_href(page, identifier)
     schedule = []
-    if href and any(match["round"].casefold().endswith("unknown round") for match in recordable):
-        schedule = read_schedule(page, href, identifier, tournament)
+    if any(match["round"].casefold().endswith("unknown round") for match in recordable):
+        if href:
+            schedule = read_schedule(page, href, identifier, tournament)
+        else:
+            print("No unique tournament Matches link found; using draw evidence.", file=sys.stderr)
     # If a pairing occurs more than once in the player's results, don't use the
     # roster-only schedule lookup; fall back to draw evidence with exact scores.
     pairings = [(event_key(match["event"]), roster_key([match["side_a"], match["side_b"]]))
