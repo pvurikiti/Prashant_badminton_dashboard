@@ -410,12 +410,25 @@ DRAW_EVIDENCE = r"""() => {
 }"""
 
 
+def candidate_names(values):
+    """Incomplete or placeholder draw entries are not evidence for a played match."""
+    if any(not isinstance(value, str) or not value.strip() for value in values):
+        return None
+    try:
+        normalized = [name_key(value) for value in values]
+    except ValueError:
+        return None
+    return normalized if all(normalized) else None
+
+
 def exact_round(evidence, match):
     teams = [sorted(map(name_key, match[side])) for side in ("side_a", "side_b")]
     games = tuple((a, b) for a, b in match["games"])
     labels = set()
     for candidate in evidence:
-        names = list(map(name_key, candidate["names"]))
+        names = candidate_names(candidate["names"])
+        if names is None:
+            continue
         size = len(teams[0])
         sides = [sorted(names[:size]), sorted(names[size:])]
         if sides == teams:
@@ -525,7 +538,7 @@ def schedule_round(cards, match):
             continue
         # Support the older structured evidence format used in fixtures.
         names = card.get("names", [])
-        if len(names) != size * 2 or roster_key([names[:size], names[size:]]) != wanted:
+        if len(names) != size * 2 or candidate_names(names) is None or roster_key([names[:size], names[size:]]) != wanted:
             continue
         headers = set()
         for label in re.finditer(r"([^\n•·]+?)\s*[•·]\s*([^\n•·]+)", card["text"]):
@@ -702,7 +715,10 @@ def bracket_rounds(data, match):
     found = []
     for i, column in enumerate(columns):
         for card in column["matches"]:
-            teams = [sorted(map(name_key, team)) for team in card["teams"]]
+            normalized = [candidate_names(team) for team in card["teams"]]
+            if len(normalized) != 2 or any(team is None or not team for team in normalized):
+                continue
+            teams = [sorted(team) for team in normalized]
             if teams == expected:
                 scores, winning_side = games, winner
             elif teams == expected[::-1]:

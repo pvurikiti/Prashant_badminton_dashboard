@@ -53,7 +53,7 @@ class BrowserParsingTests(unittest.TestCase):
         match = {"side_a": [PLAYER], "side_b": ["Opponent"], "games": [[15, 9], [15, 11]]}
         evidence = {"names": ["Opponent", PLAYER], "text": ["9-15, 11-15"],
                     "labels": ["Consolation Draw", "QF"]}
-        self.assertEqual(exact_round([evidence], match), "Consolation quarter final")
+        self.assertEqual(exact_round([{**evidence, "names": ["", "Opponent"]}, evidence], match), "Consolation quarter final")
         self.assertIsNone(exact_round([{**evidence, "text": ["9-15, 12-15"]}], match))
         self.assertIsNone(exact_round([evidence, {**evidence, "labels": ["SF"]}], match))
 
@@ -82,6 +82,7 @@ class BrowserParsingTests(unittest.TestCase):
         card = {"teams": [["A [3/4]", "B"], ["Partner", PLAYER]], "winner": [False, True],
                 "text": "A [3/4]\nB\nPartner\nPrashant Vurikiti\nW\n9\n15\n11\n15"}
         columns = [{"x": i * 100, "matches": [empty] * (64 // (2 ** (i + 1)))} for i in range(6)]
+        columns[0]["matches"][0] = {"teams": [[""], ["A"]], "winner": [False, True], "text": ""}
         columns[3]["matches"][0] = card
         data = {"size": 64, "columns": columns}
         self.assertEqual(bracket_rounds(data, match), "Quarter final")
