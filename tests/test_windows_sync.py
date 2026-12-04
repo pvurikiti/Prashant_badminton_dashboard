@@ -40,11 +40,17 @@ class WindowsProfileTests(unittest.TestCase):
             child = profile / "test"
             child.write_text("probe", encoding="utf-8")
             flags = win32security.DACL_SECURITY_INFORMATION | win32security.OWNER_SECURITY_INFORMATION
+            profile_security = win32security.GetNamedSecurityInfo(
+                str(profile), win32security.SE_FILE_OBJECT, flags
+            )
+            profile_owner = profile_security.GetSecurityDescriptorOwner()
             for path in (profile, child):
                 security = win32security.GetNamedSecurityInfo(str(path), win32security.SE_FILE_OBJECT, flags)
                 acl = security.GetSecurityDescriptorDacl()
                 self.assertEqual(acl.GetAceCount(), 1)
-                self.assertEqual(acl.GetAce(0)[2], security.GetSecurityDescriptorOwner())
+                # The process token can assign a different owner to a child file.
+                # The inherited ACE must grant access to the private profile's owner.
+                self.assertEqual(acl.GetAce(0)[2], profile_owner)
             with self.assertRaises(BlockingIOError):
                 with local_profile():
                     self.fail("A second browser session acquired the profile lock.")
