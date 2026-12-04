@@ -50,6 +50,18 @@ class SyncTests(unittest.TestCase):
         self.assertIn("conflicting result", report["errors"][0])
         self.assertEqual(report["new_records"], [])
 
+    def test_generic_main_draw_matches_a_single_detailed_stage(self):
+        self.event["matches"] = [self.match]
+        row, = plan(self.history, self.feed, PLAYER)["new_records"]
+        row["round"] = "Round of 32"
+        report = plan(self.history + [row], self.feed, PLAYER)
+        self.assertEqual(report["skipped"], {"duplicate": 1})
+        ambiguous = {**row, "round": "Round of 16"}
+        report = plan(self.history + [row, ambiguous], self.feed, PLAYER)
+        self.assertIn("ambiguous match", report["errors"][0])
+        self.match["round"] = "Consolation round of 32"
+        self.assertEqual(len(plan(self.history + [row], self.feed, PLAYER)["new_records"]), 1)
+
     def test_consolation_walkover_and_skips(self):
         self.match.update(round="Cons. QF", status="walkover", games=[])
         self.event["matches"] = [

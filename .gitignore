@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+.badminton-tournamentsoftware/
+playwright/.auth/
+storage-state*.json

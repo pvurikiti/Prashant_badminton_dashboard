@@ -1,0 +1,156 @@
+import argparse
+from html import escape
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from sync_results import plan
+from tournament_browser import BrowserImportError, discover, go, local_profile, parse_match, retrieve
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = "https://www.tournamentsoftware.com"
+TOURNAMENT = "/tournament/1EB36537-8088-4C57-87B2-6DB1B834C292"
+FIXTURE = ROOT / "tests/fixtures/2026_hndrd_bay.json"
+PLAYER = "Prashant Vurikiti"
+
+
+def match_html(match):
+    players = match.get("side_a", ["Bye"]) + match.get("side_b", ["Bye"])
+    player_links = "".join(
+        f'<div><a href="{TOURNAMENT}/player/{i}">{escape(name)}</a></div>'
+        if name != "Bye" else "<div>Bye</div>"
+        for i, name in enumerate(players)
+    )
+    winner = match.get("side_" + match.get("winner", "a").lower(), [])
+    marker = "W" if any(name.startswith(PLAYER) for name in winner) else "L"
+    score = " ".join(str(point) for game in match.get("games", []) for point in game)
+    return (
+        f'<li><div><a href="{TOURNAMENT}/draw/19">{match["event"]}</a></div>'
+        f'{player_links}<div>{marker}</div><div>{score}</div>'
+        '<a href="/head-2-head">H2H</a><div>Fri 11/27/2026 9:30 AM</div></li>'
+    )
+
+
+class BrowserParsingTests(unittest.TestCase):
+    def test_consolation_and_walkover(self):
+        row = {"event": "DXD", "players": [PLAYER, "A", "B", "C"],
+               "text": f"DXD\nConsolation semi final\n{PLAYER}\nA\nB\nC\nW\nWalkover\nH2H"}
+        match = parse_match(row, {PLAYER.casefold()}, 15, 1)
+        self.assertEqual((match["status"], match["round"], match["winner"]),
+                         ("walkover", "Consolation semi final", "A"))
+
+    def test_missing_winner_stops(self):
+        row = {"event": "EMS", "players": [PLAYER, "Opponent"],
+               "text": f"EMS\n{PLAYER}\nOpponent\n15–10 15–13\nH2H"}
+        with self.assertRaisesRegex(BrowserImportError, "win/loss"):
+            parse_match(row, {PLAYER.casefold()}, 15, 2)
+
+
+@unittest.skipUnless(os.getenv("BADMINTON_BROWSER_TEST") == "1", "optional Playwright DOM integration")
+class BrowserWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        from playwright.sync_api import sync_playwright
+        context = sync_playwright()
+        self.playwright = context.start()
+        self.addCleanup(self.playwright.stop)
+        self.browser_path = os.getenv("BADMINTON_CHROMIUM") or shutil.which("chromium")
+        self.browser = self.playwright.chromium.launch(executable_path=self.browser_path)
+        self.addCleanup(self.browser.close)
+        self.page = self.browser.new_page()
+        self.page.set_default_timeout(2_000)
+        self.visited = []
+        self.fixture = json.loads(FIXTURE.read_text())["tournaments"][0]
+        self.summary = "Win-Loss 8-3 (11)"
+        self.args = argparse.Namespace(year=2026, profile_label=None, tournament="HNDRD Bay",
+                                       player=PLAYER, alias=[], points_to_win=None,
+                                       consolation_games_to_win=2)
+        self.page.route("**/*", self.serve_fixture)
+
+    def serve_fixture(self, route):
+        path = route.request.url.removeprefix(HOST)
+        self.visited.append(path)
+        title = escape(self.fixture["name"])
+        if path == "/":
+            body = """
+            <button aria-label="Account" onclick="document.querySelector('nav').hidden=false">Account</button>
+            <nav hidden><a href="/my-entries">My entries</a></nav>
+            """
+        elif path == "/my-entries":
+            body = '<h1>My entries</h1><a href="/my-entries/2026">2026</a>'
+        elif path == "/my-entries/2026":
+            body = f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
+        elif path == TOURNAMENT:
+            body = f"""<h2>{title}</h2><div>F &amp; K Tournaments | Milpitas, U.S.A. Nov 27 to Nov 29</div>
+            <a href="{TOURNAMENT}/players">Players</a><p>All events will be playing 3x15.</p>"""
+        elif path == TOURNAMENT + "/players":
+            # Only the tournament-local search can reveal a result.
+            body = f"""<input aria-label="Search players"
+            oninput="document.querySelector('#player').hidden=this.value.length === 0">
+            <a id="player" hidden href="{TOURNAMENT}/player/134">{PLAYER}</a>"""
+        elif path == TOURNAMENT + "/player/134":
+            matches = "".join(match_html(match) for match in self.fixture["matches"])
+            body = f"<div>{self.summary}</div><ul>{matches}</ul>"
+        elif path == "/blocked":
+            route.fulfill(status=403, content_type="text/html", body="<h1>Access denied</h1>")
+            return
+        else:
+            route.abort()
+            return
+        route.fulfill(content_type="text/html", body=f"<!doctype html><main>{body}</main>")
+
+    def test_my_entries_to_results_matches_existing_fixture(self):
+        go(self.page, HOST + "/")
+        feed = retrieve(self.page, self.args)
+        history = json.loads((ROOT / "badminton_data.json").read_text())
+        report = plan(history, feed, PLAYER)
+        self.assertEqual(report, plan(history, {"version": 1, "tournaments": [self.fixture]}, PLAYER))
+        self.assertEqual(len(report["new_records"]), 11)
+        self.assertEqual(plan(history + report["new_records"], feed, PLAYER)["new_records"], [])
+        self.assertEqual(self.visited, ["/", "/my-entries", "/my-entries/2026",
+                                        TOURNAMENT, TOURNAMENT + "/players", TOURNAMENT + "/player/134"])
+
+    def test_partial_results_stop_the_batch(self):
+        self.summary = "Win-Loss 9-3 (12)"
+        go(self.page, HOST + "/")
+        with self.assertRaisesRegex(BrowserImportError, "published win/loss totals"):
+            retrieve(self.page, self.args)
+
+    def test_access_denial_stops(self):
+        with self.assertRaisesRegex(BrowserImportError, "HTTP 403"):
+            go(self.page, HOST + "/blocked")
+
+    def test_profile_reuses_local_session(self):
+        with tempfile.TemporaryDirectory() as directory, patch("pathlib.Path.home", return_value=Path(directory)):
+            with local_profile() as profile:
+                self.assertEqual(profile.stat().st_mode & 0o777, 0o700)
+                first = self.playwright.chromium.launch_persistent_context(
+                    str(profile), executable_path=self.browser_path, headless=True
+                )
+                try:
+                    first.add_cookies([{"url": HOST, "name": "local_test_session", "value": "fake",
+                                        "expires": int(time.time()) + 3600, "secure": True, "httpOnly": True}])
+                finally:
+                    first.close()
+            with local_profile() as profile:
+                second = self.playwright.chromium.launch_persistent_context(
+                    str(profile), executable_path=self.browser_path, headless=True
+                )
+                try:
+                    self.assertEqual([c["value"] for c in second.cookies(HOST)
+                                      if c["name"] == "local_test_session"], ["fake"])
+                finally:
+                    second.close()
+
+    def test_unknown_tournament_stops(self):
+        go(self.page, HOST + "/")
+        with self.assertRaisesRegex(BrowserImportError, "No My entries tournament"):
+            discover(self.page, 2026, None, "unknown", PLAYER)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -74,7 +74,9 @@ file. It is independent of Tournament Software's export formats.
 - The importer compares normalized tournament names and overlapping dates in
   the same year, then event, round, partner and unordered opponents. It
   recognizes common legacy event abbreviations and round names, and reuses a
-  matching historical tournament title. Different scores or results under
+  matching historical tournament title. An unspecified `Main Draw` stage can
+  match a single detailed main-draw stage with the same participants and
+  result. Different scores or results under
   the same identity block the write. Keep round and division labels consistent
   when preparing feeds. The historical schema has no source match ID, so
   rematches sharing every identity field or substantially renamed matches
@@ -113,3 +115,63 @@ confirmed, an adapter can map source IDs, statuses, round labels and scoring
 rules into the versioned feed. Validate it with a read-only scheduled dry run
 before adding an update step that proposes dataset changes for review.
 [Tournament Software support](https://support.tournamentsoftware.com/en/contact-us-)
+
+## Local Playwright prototype
+
+The browser prototype follows **Profile → My entries → year → tournament →
+Players → your player entry**. It reads the rendered HTML, then sends the
+results to the same validation and append logic as the file importer. Dry run
+is the default. The browser run stops if it cannot identify one player,
+validate a score or reconcile the parsed matches with the published
+win/loss total. It retains the site's round label when visible and uses
+`Main Draw` when the player page omits a more specific main-bracket stage.
+
+Install the optional browser dependencies on a Linux or macOS machine with
+a graphical desktop and a working Chromium sandbox:
+
+```sh
+python -m pip install -r requirements-browser.txt
+python -m playwright install chromium
+python tournament_browser.py --login
+python tournament_browser.py --year 2026 --tournament "HNDRD Bay Badminton Championships" --dry-run
+```
+
+Sign in directly in the opened browser, using the site's normal login
+and verification flow. Decline any offer to save your password in Chromium.
+Return to the terminal and press Enter once signed in. The script checks that
+it can open **My entries** before closing the browser. If the account menu
+has a different accessible name, add `--profile-label "Your menu label"` to
+both commands. Repeat `--login` when the website expires the session.
+
+Chromium keeps its dedicated profile in
+`~/.badminton-tournamentsoftware/`, outside the repository, in a directory
+restricted to the local user. The CLI takes no credentials and does not
+export browser state or save screenshots or traces. Keep the profile on
+your machine and out of backups or uploads shared with others. The directory
+is ignored by Git if copied into the checkout. Sign out in the browser or
+remove the dedicated profile to end local reuse.
+
+Use `--tournament` to narrow a preview or omit it to try the visible entries
+for the selected year. If the tournament page does not specify a recognized
+scoring format, supply the confirmed `--points-to-win 15` or `21`. Use
+`--consolation-games-to-win 1` where the organizer specifies one-game
+consolation. After reviewing the dry run, replace `--dry-run` with `--apply`
+to append validated results locally. `--dataset` can point to a copy for
+testing. Expired login, challenges and access denials stop automated retrieval.
+
+The authenticated **My entries** selectors remain unverified against a live
+signed-in account. The offline Chromium test serves simulated HTML for that
+navigation and renders the published November event fixture as match rows.
+It tests extraction and compares the resulting records with the file
+importer. Enable the browser tests locally with:
+
+```sh
+BADMINTON_BROWSER_TEST=1 python -m unittest discover -s tests -v
+```
+
+The browser adapter accepts a Playwright page and returns the existing feed
+format, so the retrieval and merge can be tested separately. The Actions
+workflow uses only offline fixtures. Live cloud use requires validating the
+signed-in flow and confirming the provider permits unattended execution and
+offers a suitable runner authentication method. No authenticated session
+is transferred to GitHub, and scheduled retrieval remains disabled.

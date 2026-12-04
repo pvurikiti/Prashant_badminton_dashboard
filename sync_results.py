@@ -186,6 +186,12 @@ def extract_match(match, player_names, base):
     }, None
 
 
+def main_draw_identity(match_key):
+    if not re.fullmatch(r"main draw|round of \d+|quarter final|semi final|final", match_key[2]):
+        return None
+    return match_key[:2] + match_key[3:]
+
+
 def result_signature(record):
     return key(record["score"].replace("–", "-")), key(record["result"])
 
@@ -203,12 +209,16 @@ def plan(history, feed, player, aliases=()):
     if "" in names:
         raise ValueError("invalid player or alias")
     index = defaultdict(list)
+    main_draw = defaultdict(list)
     titles = defaultdict(list)
     for row in history:
         start, end = history_dates(row["date"])
         match_key = identity(row, start.year)
         titles[match_key[0]].append((start, end, row["tournament"]))
         index[match_key].append((start, end, row))
+        bracket_key = main_draw_identity(match_key)
+        if bracket_key is not None:
+            main_draw[bracket_key].append((start, end, match_key[2], row))
     additions, errors, skipped = [], [], Counter()
     for i, tournament in enumerate(feed["tournaments"], 1):
         try:
@@ -248,12 +258,23 @@ def plan(history, feed, player, aliases=()):
                 match_key = identity(row, start.year)
                 existing = [old for first, last, old in index[match_key]
                             if first.year == start.year and first <= end and start <= last]
+                bracket_key = main_draw_identity(match_key)
+                if not existing and bracket_key is not None:
+                    existing = [
+                        old for first, last, stage, old in main_draw[bracket_key]
+                        if first.year == start.year and first <= end and start <= last
+                        and "main draw" in (stage, match_key[2])
+                    ]
+                    if len(existing) > 1:
+                        raise ValueError("ambiguous match with an unspecified main-draw round")
                 if existing:
                     if all(result_signature(old) == result_signature(row) for old in existing):
                         skipped["duplicate"] += 1
                         continue
                     raise ValueError("conflicting result for an existing match")
                 index[match_key].append((start, end, row))
+                if bracket_key is not None:
+                    main_draw[bracket_key].append((start, end, match_key[2], row))
                 additions.append(row)
             except (KeyError, TypeError, ValueError) as error:
                 errors.append(f"tournament {i}, match {j}: {error}")
