@@ -714,6 +714,70 @@ def extract_results(page, names, points, consolation_games, tournament, identifi
     return matches
 
 
+# Read only rendered bracket text and layout metadata for the selected player.
+BRACKET_INSPECT = r"""(player) => {
+    const root = document.querySelector("main") || document.body;
+    const normalize = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const target = normalize(player);
+    const reversed = target.split(" ").slice(-1).concat(target.split(" ").slice(0,-1)).join(" ");
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+    const own = el => {
+        const text = normalize(el.innerText || "");
+        return text === target || text === reversed || new RegExp("^" + target + " \\d+$").test(text);
+    };
+    const nodes = [...root.querySelectorAll("*")].filter(el => shown(el) && own(el));
+    const leaves = nodes.filter(el => !nodes.some(other => el !== other && el.contains(other)));
+    const describe = el => {
+        const r = el.getBoundingClientRect();
+        const className = typeof el.className === "string" ? el.className : "";
+        const text = (el.innerText || "").trim();
+        return {tag: el.tagName, className: className.slice(0,160), x: Math.round(r.x),
+                y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+                children: el.children.length, siblings: el.parentElement?.children.length || 0,
+                text: text.length <= 320 ? text : null};
+    };
+    return {
+        header: (root.innerText || "").split("\n").map(x=>x.trim()).filter(x =>
+            /^(?:elimination|size\s+\d+|round robin|group|draw|consolation|matches)$/i.test(x)).slice(0,20),
+        matches: leaves.slice(0,10).map(el => {
+            const chain = [];
+            for (let parent = el; parent && parent !== root && chain.length < 12; parent = parent.parentElement) {
+                chain.push(describe(parent));
+            }
+            return chain;
+        })
+    };
+}"""
+
+
+def inspect_draws(page, args, identifier, entry):
+    go(page, entry["href"])
+    names = {name_key(name) for name in (args.player, *args.alias)}
+    open_players(page, identifier, names, args.player)
+    # Match result cards are the already-validated source of the draw URLs.
+    page.get_by_text(re.compile(r"^Win\s*[-–—/]?\s*Loss", re.I)).first.wait_for()
+    rows = page.evaluate(MATCH_ROWS)
+    if any(row is None for row in rows):
+        raise BrowserImportError("Could not read draw links from the player results.")
+    draws = {row["draw"]: row["event"] for row in rows
+             if row["draw"] and related_page(row["draw"], identifier, DRAW)}
+    if not draws:
+        raise BrowserImportError("No matching draw links found.")
+    for href, event in draws.items():
+        go(page, href)
+        if not related_page(page.url, identifier, DRAW):
+            raise BrowserImportError("The draw redirected outside the tournament.")
+        evidence = None
+        for attempt in range(10):
+            evidence = page.evaluate(BRACKET_INSPECT, args.player)
+            if evidence["matches"]:
+                break
+            page.wait_for_timeout(500)
+        print("\nDRAW:", event, urlsplit(page.url).path)
+        print(json.dumps(evidence, ensure_ascii=False))
+        print("END DRAW")
+
+
 def retrieve(page, args):
     names = {name_key(name) for name in (args.player, *args.alias)}
     entries = discover(page, args.year, args.profile_label, args.tournament, args.player)
@@ -757,6 +821,7 @@ def import_feed(feed, args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inspect-draws", action="store_true", help="inspect visible bracket structure without importing data")
     mode.add_argument("--inspect-matches", action="store_true", help="inspect visible personal match schedule without changing data")
     mode.add_argument("--login", action="store_true", help="sign in interactively in the local browser")
     mode.add_argument("--apply", action="store_true", help="append results after successful validation")
@@ -800,6 +865,13 @@ def main(argv=None):
                     print("My entries is accessible. The session is saved in your private local browser profile.")
                     return 0
                 go(page, HOME)
+                if args.inspect_draws:
+                    entries = discover(page, args.year, args.profile_label, args.tournament, args.player)
+                    if not args.tournament or len(entries) != 1:
+                        raise BrowserImportError("For draw inspection, select exactly one --tournament.")
+                    identifier, entry = next(iter(entries.items()))
+                    inspect_draws(page, args, identifier, entry)
+                    return 0
                 if args.inspect_matches:
                     entries = discover(page, args.year, args.profile_label, args.tournament, args.player)
                     if not args.tournament or len(entries) != 1:
