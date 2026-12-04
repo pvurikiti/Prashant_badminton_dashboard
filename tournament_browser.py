@@ -2,7 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -18,6 +18,7 @@ HOME = "https://www.tournamentsoftware.com/"
 HOSTS = {"www.tournamentsoftware.com", "tournamentsoftware.com"}
 PLAYER = re.compile(r"/(?:tournament/[^/]+/player/\d+|sport/player\.aspx)/?$", re.I)
 DRAW = re.compile(r"/(?:tournament/[^/]+/draw/\d+|sport/draw\.aspx)/?$", re.I)
+SCHEDULE = re.compile(r"/(?:tournament/[^/]+/matches|sport/matches\.aspx)/?$", re.I)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 NO_ENTRIES = re.compile(r"^(?:you (?:have|do not have) )?no entries(?: found)?[.!]?$", re.I)
 CHALLENGE = re.compile(r"^(?:access denied|forbidden|verify you are human|just a moment|"
@@ -449,6 +450,97 @@ def exact_round(evidence, match):
     return next(iter(labels)) if len(labels) == 1 else None
 
 
+# Schedule cards explicitly pair the event and stage in a header, e.g.
+# "Open MS • Round of 64". Use only the smallest visible card around its H2H.
+SCHEDULE_CARDS = r"""() => {
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+    const anchors = el => [...el.querySelectorAll("a[href]")].filter(shown);
+    const player = a => /\/(?:tournament\/[^/]+\/player\/\d+|sport\/player\.aspx)\/?$/i.test(new URL(a.href).pathname);
+    const h2h = el => [...el.querySelectorAll("a,button,[role=button]")].filter(a => shown(a) && /^h2h$/i.test(a.innerText.trim()));
+    return h2h(document).flatMap(control => {
+        for (let el = control.parentElement; el && el !== document.body; el = el.parentElement) {
+            if (h2h(el).length !== 1) break;
+            const names = anchors(el).filter(player).map(a => a.innerText.trim());
+            if (![2, 4].includes(names.length)) continue;
+            const text = el.innerText;
+            if (!/[•·]\s*(?:(?:consolation|main draw)\s+)?(?:round\b|quarter|semi|final|group\b|[QSF]F\b|R\d+\b)/i.test(text))
+                continue;
+            return [{names, text}];
+        }
+        return [];
+    });
+}"""
+
+
+def roster_key(sides):
+    return tuple(sorted(tuple(sorted(map(name_key, side))) for side in sides))
+
+
+def event_key(value):
+    return re.sub(r"[\W_]+", "", value.casefold())
+
+
+def schedule_round(cards, match):
+    """Use an explicit event/stage and unique exact team pairing, never match order."""
+    wanted = roster_key([match["side_a"], match["side_b"]])
+    size = len(match["side_a"])
+    matching = []
+    for card in cards:
+        names = card["names"]
+        if len(names) != size * 2 or roster_key([names[:size], names[size:]]) != wanted:
+            continue
+        headers = set()
+        for label in re.finditer(r"([^\n•·]+?)\s*[•·]\s*([^\n•·]+)", card["text"]):
+            event, stage = (part.strip() for part in label.groups())
+            if event_key(event) == event_key(match["event"]) and re.fullmatch(ROUND_PATTERN, stage, re.I):
+                headers.add(round_label(stage))
+        if len(headers) == 1:
+            matching.append(next(iter(headers)))
+        elif headers:
+            return None
+    return matching[0] if len(matching) == 1 else None
+
+
+def schedule_href(page, identifier):
+    urls = {link["href"] for link in visible_links(page)
+            if related_page(link["href"], identifier, SCHEDULE)
+            and link["name"].casefold() == "matches"}
+    return next(iter(urls)) if len(urls) == 1 else None
+
+
+def read_schedule(page, href, identifier, tournament):
+    """Read each displayed date tab, requiring the corresponding date heading."""
+    go(page, href)
+    if not related_page(page.url, identifier, SCHEDULE):
+        raise BrowserImportError("The Matches tab redirected outside the tournament schedule.")
+    start = date.fromisoformat(tournament["start_date"])
+    end = date.fromisoformat(tournament["end_date"])
+    cards = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        # The heading has the full date, while tabs have weekday/day/month.
+        heading = re.compile(rf"^{day:%A},?\s+{day:%B}\s+0?{day.day},?\s+{day.year}$", re.I)
+        date_label = re.compile(rf"^(?:{day:%a}(?:{day:%A})?|{day:%A})\s+0?{day.day}\s+(?:{day:%b}|{day:%B})$", re.I)
+        current = page.get_by_text(heading).filter(visible=True)
+        if not current.count():
+            control = named_control(page, date_label)
+            if not control.count():
+                control = page.get_by_text(date_label).filter(visible=True)
+            if control.count() != 1:
+                print(f"Schedule date tab not uniquely identified: {day}", file=sys.stderr)
+                return []
+            control.click()
+            current.first.wait_for(state="visible")
+        check_page(page)
+        if not related_page(page.url, identifier, SCHEDULE):
+            raise BrowserImportError("A schedule date redirected outside the tournament.")
+        # Wait for the matching date heading, then read only rendered match cards.
+        daily = page.evaluate(SCHEDULE_CARDS)
+        print(f"Schedule {day}: {len(daily)} labeled match cards", file=sys.stderr)
+        cards.extend(daily)
+    return cards
+
+
 def validate_scoring(match, consolation_games):
     if match["status"] != "completed":
         return
@@ -499,10 +591,25 @@ def extract_results(page, names, points, consolation_games, tournament, identifi
                       for match in recordable)
     if len(recordable) != played or actual_wins != wins or played - actual_wins != losses:
         raise BrowserImportError("Parsed results disagree with the player's published win/loss totals.")
+    href = schedule_href(page, identifier)
+    schedule = []
+    if href and any(match["round"].casefold().endswith("unknown round") for match in recordable):
+        schedule = read_schedule(page, href, identifier, tournament)
+    # If a pairing occurs more than once in the player's results, don't use the
+    # roster-only schedule lookup; fall back to draw evidence with exact scores.
+    pairings = [(event_key(match["event"]), roster_key([match["side_a"], match["side_b"]]))
+                for match in recordable]
     draws = {}
     for row, match in zip(rows, matches):
         if match["status"] not in {"completed", "walkover"}:
             continue
+        if match["round"].casefold().endswith("unknown round"):
+            pairing = (event_key(match["event"]), roster_key([match["side_a"], match["side_b"]]))
+            stage = schedule_round(schedule, match) if pairings.count(pairing) == 1 else None
+            if stage and (not match["round"].casefold().startswith("consolation")
+                          or stage.casefold().startswith("consolation")):
+                match["round"] = stage
+                print(f"Schedule round: {match['event']} - {stage}", file=sys.stderr)
         if match["round"].casefold().endswith("unknown round"):
             href = row["draw"]
             if not related_page(href, identifier, DRAW):

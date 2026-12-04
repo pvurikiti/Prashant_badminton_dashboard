@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from sync_results import plan
-from tournament_browser import BrowserImportError, discover, go, exact_round, local_profile, parse_match, retrieve
+from tournament_browser import BrowserImportError, discover, go, exact_round, schedule_round, local_profile, parse_match, retrieve
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "https://www.tournamentsoftware.com"
@@ -56,6 +56,15 @@ class BrowserParsingTests(unittest.TestCase):
         self.assertEqual(exact_round([evidence], match), "Consolation quarter final")
         self.assertIsNone(exact_round([{**evidence, "text": ["9-15, 12-15"]}], match))
         self.assertIsNone(exact_round([evidence, {**evidence, "labels": ["SF"]}], match))
+
+    def test_schedule_round_requires_unique_event_and_teams(self):
+        match = {"event": "DXD", "side_a": [PLAYER, "Partner"], "side_b": ["Opponent A", "Opponent B"]}
+        card = {"names": ["Opponent B", "Opponent A", "Vurikiti, Prashant", "Partner"],
+                "text": "DXD • Round of 32\nOpponent B\nOpponent A\nVurikiti, Prashant\nPartner"}
+        self.assertEqual(schedule_round([card], match), "Round of 32")
+        self.assertIsNone(schedule_round([card, card], match))
+        self.assertIsNone(schedule_round([{**card, "text": "EMD • Final"}], match))
+        self.assertIsNone(schedule_round([{**card, "names": ["Opponent B", "Other", PLAYER, "Partner"]}], match))
 
     def test_missing_winner_stops(self):
         row = {"event": "EMS", "players": [PLAYER, "Opponent"],
