@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from sync_results import plan
-from tournament_browser import BrowserImportError, discover, go, exact_round, schedule_round, local_profile, parse_match, retrieve
+from tournament_browser import BrowserImportError, discover, go, exact_round, schedule_round, bracket_rounds, local_profile, parse_match, retrieve
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "https://www.tournamentsoftware.com"
@@ -74,6 +74,20 @@ class BrowserParsingTests(unittest.TestCase):
         self.assertIsNone(schedule_round([card, card], match))
         self.assertIsNone(schedule_round([{**card, "text": card["text"].replace("Opponent A", "Opponent AA")}], match))
         self.assertIsNone(schedule_round([{**card, "event": "DXD"}], match))
+
+    def test_verified_bracket_column_with_reverse_sides(self):
+        match = {"status": "completed", "side_a": [PLAYER, "Partner"], "side_b": ["A", "B"],
+                 "games": [[15, 9], [15, 11]], "winner": "A"}
+        empty = {"teams": [], "winner": [], "text": ""}
+        card = {"teams": [["A [3/4]", "B"], ["Partner", PLAYER]], "winner": [False, True],
+                "text": "A [3/4]\nB\nPartner\nPrashant Vurikiti\nW\n9\n15\n11\n15"}
+        columns = [{"x": i * 100, "matches": [empty] * (64 // (2 ** (i + 1)))} for i in range(6)]
+        columns[3]["matches"][0] = card
+        data = {"size": 64, "columns": columns}
+        self.assertEqual(bracket_rounds(data, match), "Quarter final")
+        self.assertIsNone(bracket_rounds({"size": 64, "columns": columns[1:]}, match))
+        self.assertIsNone(bracket_rounds(data, {**match, "games": [[15, 8], [15, 11]]}))
+        self.assertIsNone(bracket_rounds(data, {**match, "winner": "B"}))
 
     def test_missing_winner_stops(self):
         row = {"event": "EMS", "players": [PLAYER, "Opponent"],

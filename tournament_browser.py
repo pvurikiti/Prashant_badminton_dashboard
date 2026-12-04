@@ -644,6 +644,91 @@ def validate_scoring(match, consolation_games):
     match["points_to_win"] = formats[0]
 
 
+# The live draw diagnostic confirmed these selectors. Scope to the bracket:
+# the chronological list below it contains duplicate matches without round data.
+BRACKET_ROUNDS = r"""() => {
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+    const roots = [...document.querySelectorAll(".bracket.js-bracket")].filter(shown);
+    const lines = document.body.innerText.split(/\r?\n/).map(x => x.trim());
+    const sizes = [...new Set(lines.filter(x => /^Size\s+\d+$/i.test(x)).map(x => +x.match(/\d+/)[0]))];
+    if (roots.length !== 1 || sizes.length !== 1 || !lines.some(x => /^Elimination$/i.test(x))) return null;
+    const root = roots[0];
+    const slides = [...root.querySelectorAll(".bracket-round__item")];
+    if (!slides.length || !slides.every(el => el.parentElement === slides[0].parentElement)) return null;
+    const columns = slides.map(slide => ({
+        x: slide.getBoundingClientRect().x,
+        matches: [...slide.querySelectorAll(".match")].map(card => {
+            const sides = [...card.querySelectorAll(".match__row-wrapper > .match__row")];
+            const teams = sides.map(side => [...side.querySelectorAll(".match__row-title-value-content .nav-link__value")].map(n => n.innerText.trim()));
+            const body = card.querySelector(".match__body");
+            return {teams, winner: sides.map(side => side.classList.contains("has-won")),
+                    text: body ? body.innerText : ""};
+        })
+    }));
+    return {size:sizes[0], columns};
+}"""
+
+
+def bracket_rounds(data, match):
+    """Map a complete elimination bracket to a uniquely verified match."""
+    if not data or match["status"] != "completed":
+        return None
+    size = data["size"]
+    columns = data["columns"]
+    if not isinstance(size, int) or size < 2 or size & (size - 1):
+        return None
+    if len(columns) != size.bit_length() - 1:
+        return None
+    if any(a["x"] >= b["x"] for a, b in zip(columns, columns[1:])):
+        return None
+    # Full slot counts include byes. Refuse shortened or nonstandard layouts.
+    if any(len(column["matches"]) != size // (2 ** (i + 1))
+           for i, column in enumerate(columns)):
+        return None
+    expected = [sorted(map(name_key, match[side])) for side in ("side_a", "side_b")]
+    games = [tuple(pair) for pair in match["games"]]
+    winner = int(match["winner"] == "B")
+    found = []
+    for i, column in enumerate(columns):
+        for card in column["matches"]:
+            teams = [sorted(map(name_key, team)) for team in card["teams"]]
+            if teams == expected:
+                scores, winning_side = games, winner
+            elif teams == expected[::-1]:
+                scores, winning_side = [(b, a) for a, b in games], 1 - winner
+            else:
+                continue
+            if card["winner"] != [winning_side == 0, winning_side == 1]:
+                continue
+            # In the observed match body, game scores follow the team rows
+            # as alternating A/B values; the date lives outside match__body.
+            numbers = [int(n) for line in card["text"].splitlines()
+                       if re.fullmatch(r"\d{1,2}(?:\s+\d{1,2})*", line.strip())
+                       for n in line.split()]
+            if list(zip(numbers[::2], numbers[1::2])) != scores or len(numbers) != 2 * len(scores):
+                continue
+            remaining = size // (2 ** i)
+            found.append({2: "Final", 4: "Semi final", 8: "Quarter final"}.get(remaining, f"Round of {remaining}"))
+    return found[0] if len(found) == 1 else None
+
+
+def read_bracket(page):
+    # Wait for all columns rather than for the account name or a header.
+    for attempt in range(20):
+        data = page.evaluate(BRACKET_ROUNDS)
+        if data:
+            size = data["size"]
+            columns = data["columns"]
+            if size > 1 and len(columns) == size.bit_length() - 1 and all(
+                len(col["matches"]) == size // (2 ** (i + 1)) for i, col in enumerate(columns)
+            ):
+                print(f"Elimination bracket size {size}: {[len(c['matches']) for c in columns]} matches per round", file=sys.stderr)
+                return data
+        # If no bracket selector is present, allow asynchronous rendering.
+        page.wait_for_timeout(500)
+    return None
+
+
 def extract_results(page, names, points, consolation_games, tournament, identifier):
     check_page(page)
     summary = re.compile(
@@ -675,41 +760,46 @@ def extract_results(page, names, points, consolation_games, tournament, identifi
                       for match in recordable)
     if len(recordable) != played or actual_wins != wins or played - actual_wins != losses:
         raise BrowserImportError("Parsed results disagree with the player's published win/loss totals.")
-    href = schedule_href(page, identifier)
-    schedule = []
-    if any(match["round"].casefold().endswith("unknown round") for match in recordable):
-        if href:
-            schedule = read_schedule(page, href, identifier, tournament)
-        else:
-            print("No unique tournament Matches link found; using draw evidence.", file=sys.stderr)
-    # If a pairing occurs more than once in the player's results, don't use the
-    # roster-only schedule lookup; fall back to draw evidence with exact scores.
-    pairings = [(event_key(match["event"]), roster_key([match["side_a"], match["side_b"]]))
-                for match in recordable]
+    schedule_url = schedule_href(page, identifier)
     draws = {}
+    # Prefer verified bracket structure for elimination draws. Do not infer
+    # consolation rounds from the main bracket.
     for row, match in zip(rows, matches):
-        if match["status"] not in {"completed", "walkover"}:
+        if match["status"] not in {"completed", "walkover"} or not match["round"].casefold().endswith("unknown round"):
             continue
-        if match["round"].casefold().endswith("unknown round"):
+        href = row["draw"]
+        if not related_page(href, identifier, DRAW):
+            raise BrowserImportError("A player result points to a draw outside the tournament.")
+        if href not in draws:
+            go(page, href)
+            if not related_page(page.url, identifier, DRAW):
+                raise BrowserImportError("The draw redirected away from the tournament draw.")
+            bracket = read_bracket(page) if page.get_by_text(re.compile(r"^Elimination$", re.I)).count() else None
+            draws[href] = (bracket, page.evaluate(DRAW_EVIDENCE))
+        bracket, explicit = draws[href]
+        stage = None
+        if not match["round"].casefold().startswith("consolation"):
+            stage = bracket_rounds(bracket, match)
+        if not stage:
+            stage = exact_round(explicit, match)
+        if stage and (not match["round"].casefold().startswith("consolation")
+                      or stage.casefold().startswith("consolation")):
+            match["round"] = stage
+            print(f"Draw round: {match['event']} - {stage}", file=sys.stderr)
+    # Use explicit daily schedule labels only for rounds still unresolved.
+    if schedule_url and any(m["round"].casefold().endswith("unknown round") for m in recordable):
+        schedule = read_schedule(page, schedule_url, identifier, tournament)
+        pairings = [(event_key(m["event"]), roster_key([m["side_a"], m["side_b"]])) for m in recordable]
+        for match in recordable:
+            if not match["round"].casefold().endswith("unknown round"):
+                continue
             pairing = (event_key(match["event"]), roster_key([match["side_a"], match["side_b"]]))
             stage = schedule_round(schedule, match) if pairings.count(pairing) == 1 else None
             if stage and (not match["round"].casefold().startswith("consolation")
                           or stage.casefold().startswith("consolation")):
                 match["round"] = stage
                 print(f"Schedule round: {match['event']} - {stage}", file=sys.stderr)
-        if match["round"].casefold().endswith("unknown round"):
-            href = row["draw"]
-            if not related_page(href, identifier, DRAW):
-                raise BrowserImportError("A player result points to a draw outside the tournament.")
-            if href not in draws:
-                go(page, href)
-                if not related_page(page.url, identifier, DRAW):
-                    raise BrowserImportError("The draw redirected away from the tournament draw.")
-                draws[href] = page.evaluate(DRAW_EVIDENCE)
-            stage = exact_round(draws[href], match)
-            if stage and (not match["round"].casefold().startswith("consolation")
-                          or stage.casefold().startswith("consolation")):
-                match["round"] = stage
+    for match in recordable:
         validate_scoring(match, consolation_games)
     return matches
 
