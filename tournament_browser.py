@@ -546,7 +546,7 @@ def schedule_href(page, identifier):
     return next(iter(urls)) if len(urls) == 1 else None
 
 
-def read_schedule(page, href, identifier, tournament):
+def read_schedule(page, href, identifier, tournament, inspect_player=None):
     """Read each displayed date tab, requiring the corresponding date heading."""
     go(page, href)
     if not related_page(page.url, identifier, SCHEDULE):
@@ -572,6 +572,19 @@ def read_schedule(page, href, identifier, tournament):
         check_page(page)
         if not related_page(page.url, identifier, SCHEDULE):
             raise BrowserImportError("A schedule date redirected outside the tournament.")
+        if inspect_player:
+            search = visible(page.locator('input').filter(visible=True))
+            candidates = [field for field in search.all()
+                          if re.search(r"search.*player", " ".join(
+                              field.get_attribute(attr) or "" for attr in ("placeholder", "aria-label", "title")), re.I)]
+            if len(candidates) != 1:
+                raise BrowserImportError("Could not identify a unique Matches player search field.")
+            field = candidates[0]
+            field.fill(inspect_player)
+            # The site filters after a short debounce. This is a diagnostic only,
+            # not a completeness check or an import.
+            page.wait_for_timeout(1800)
+            check_page(page)
         # Wait for the matching date heading, then read only rendered match cards.
         daily = []
         for attempt in range(10):
@@ -585,6 +598,29 @@ def read_schedule(page, href, identifier, tournament):
                            if re.search(r"\b(?:round of|quarter.?final|semi.?final|final)\b", line, re.I)]
             print(f"Visible round text samples: {stage_lines[:8]}", file=sys.stderr)
         print(f"Schedule {day}: {len(daily)} labeled match cards", file=sys.stderr)
+        if inspect_player:
+            print(f"\n--- {day} ---")
+            # Capture only visible schedule text, not page HTML, cookies or profile data.
+            text = page.locator("body").inner_text()
+            text = re.split(r"\bMatch schedule\b", text, maxsplit=1, flags=re.I)[-1]
+            lines = text.splitlines()
+            names = [i for i, line in enumerate(lines)
+                     if inspect_player.casefold() in line.casefold()]
+            if names:
+                indices = set()
+                for index in names:
+                    indices.update(range(max(0, index - 10), min(len(lines), index + 16)))
+                print("\n".join(lines[i] for i in sorted(indices)))
+            else:
+                print("No matching player name visible. Schedule sample:")
+                print("\n".join(lines[:25]))
+            target = re.compile(r"(?<!\w)" + re.escape(inspect_player) + r"(?!\w)", re.I)
+            own = [card for card in daily if target.search(card["text"])]
+            print(f"Recognized personal cards: {len(own)}")
+            for card in own:
+                print(json.dumps(card, ensure_ascii=False))
+            if own:
+                print("End of personal card evidence.")
         cards.extend(daily)
     return cards
 
@@ -721,6 +757,7 @@ def import_feed(feed, args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--inspect-matches", action="store_true", help="inspect visible personal match schedule without changing data")
     mode.add_argument("--login", action="store_true", help="sign in interactively in the local browser")
     mode.add_argument("--apply", action="store_true", help="append results after successful validation")
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
@@ -763,6 +800,18 @@ def main(argv=None):
                     print("My entries is accessible. The session is saved in your private local browser profile.")
                     return 0
                 go(page, HOME)
+                if args.inspect_matches:
+                    entries = discover(page, args.year, args.profile_label, args.tournament, args.player)
+                    if not args.tournament or len(entries) != 1:
+                        raise BrowserImportError("For schedule inspection, select exactly one --tournament.")
+                    identifier, entry = next(iter(entries.items()))
+                    go(page, entry["href"])
+                    tournament = tournament_metadata(page, args.year)
+                    href = schedule_href(page, identifier)
+                    if not href:
+                        raise BrowserImportError("Could not locate a unique tournament Matches tab.")
+                    read_schedule(page, href, identifier, tournament, inspect_player=args.player)
+                    return 0
                 feed = retrieve(page, args)
             finally:
                 context.close()
