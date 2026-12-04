@@ -1,0 +1,76 @@
+name: Tournament results synchronization
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/tournament-results-sync]
+  pull_request:
+    paths:
+      - ".github/workflows/tournament-sync.yml"
+      - "requirements-browser.txt"
+      - "sync_*.py"
+      - "tournament_browser.py"
+      - "tournament-sync.cmd"
+      - "tests/**"
+  # Enable only after adding and validating a supported discovery/results adapter.
+  # schedule:
+  #   - cron: "17 14 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+concurrency:
+  group: tournament-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run synchronization tests
+        run: python -m unittest discover -s tests -v
+      - name: Preview the verified November 2026 event fixture
+        run: python sync_results.py tests/fixtures/2026_hndrd_bay.json --dry-run
+  verify-browser-fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright and Chromium
+        run: python -m pip install -r requirements-browser.txt
+      - name: Install Chromium on Linux
+        if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+      - name: Install Chromium on Windows and macOS
+        if: runner.os != 'Linux'
+        run: python -m playwright install chromium
+      - name: Run offline browser tests
+        env:
+          BADMINTON_BROWSER_TEST: "1"
+        shell: python
+        run: |
+          import sys
+          import unittest
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd()))
+
+          suite = unittest.defaultTestLoader.discover("tests")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          for test, details in result.failures + result.errors:
+              message = f"{test}: {details}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error::{message}")
+          sys.exit(not result.wasSuccessful())

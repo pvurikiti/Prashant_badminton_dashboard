@@ -1,0 +1,321 @@
+{
+  "version": 1,
+  "tournaments": [
+    {
+      "name": "2026 HNDRD Bay Badminton Championships",
+      "start_date": "2026-11-27",
+      "end_date": "2026-11-29",
+      "location": "Milpitas, U.S.A.",
+      "status": "completed",
+      "matches": [
+        {
+          "status": "completed",
+          "event": "DXD",
+          "round": "Main Draw",
+          "side_a": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ],
+          "side_b": [
+            "Tue Le [3/4]",
+            "Chonlakorn Rattanawong"
+          ],
+          "winner": "A",
+          "games": [
+            [
+              15,
+              13
+            ],
+            [
+              15,
+              8
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "DXD",
+          "round": "Main Draw",
+          "side_a": [
+            "Logan Lu",
+            "Alice Luo"
+          ],
+          "side_b": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              14,
+              16
+            ],
+            [
+              15,
+              11
+            ],
+            [
+              13,
+              15
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "DXD",
+          "round": "Main Draw",
+          "side_a": [
+            "Nelson Kang",
+            "Regina Cheng"
+          ],
+          "side_b": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              11,
+              15
+            ],
+            [
+              15,
+              17
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "DXD",
+          "round": "Main Draw",
+          "side_a": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ],
+          "side_b": [
+            "Yiming Shi",
+            "Yuyun Li"
+          ],
+          "winner": "A",
+          "games": [
+            [
+              15,
+              12
+            ],
+            [
+              15,
+              10
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "DXD",
+          "round": "Main Draw",
+          "side_a": [
+            "Huaixuan Zhu [1]",
+            "Xinwu Liu"
+          ],
+          "side_b": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ],
+          "winner": "A",
+          "games": [
+            [
+              15,
+              13
+            ],
+            [
+              13,
+              15
+            ],
+            [
+              15,
+              7
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMD",
+          "round": "Main Draw",
+          "side_a": [
+            "Abhiram Dronavalli",
+            "Prashant Vurikiti"
+          ],
+          "side_b": [
+            "Mingzhi Chen",
+            "Yuanxi Li"
+          ],
+          "winner": "A",
+          "games": [
+            [
+              11,
+              15
+            ],
+            [
+              15,
+              13
+            ],
+            [
+              15,
+              11
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMD",
+          "round": "Main Draw",
+          "side_a": [
+            "Hoang Pham",
+            "Johnson Tran"
+          ],
+          "side_b": [
+            "Abhiram Dronavalli",
+            "Prashant Vurikiti"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              11,
+              15
+            ],
+            [
+              10,
+              15
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMD",
+          "round": "Main Draw",
+          "side_a": [
+            "Zhiyang Qin [1]",
+            "Hoilong Tam"
+          ],
+          "side_b": [
+            "Abhiram Dronavalli",
+            "Prashant Vurikiti"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              8,
+              15
+            ],
+            [
+              15,
+              9
+            ],
+            [
+              15,
+              17
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMD",
+          "round": "Main Draw",
+          "side_a": [
+            "Abhiram Dronavalli",
+            "Prashant Vurikiti"
+          ],
+          "side_b": [
+            "Henry Thomas Cao",
+            "Sunny Liu"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              4,
+              15
+            ],
+            [
+              15,
+              11
+            ],
+            [
+              9,
+              15
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMS",
+          "round": "Main Draw",
+          "side_a": [
+            "Elton Fong"
+          ],
+          "side_b": [
+            "Prashant Vurikiti [2]"
+          ],
+          "winner": "B",
+          "games": [
+            [
+              12,
+              15
+            ],
+            [
+              5,
+              15
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "completed",
+          "event": "EMS",
+          "round": "Main Draw",
+          "side_a": [
+            "Jason Pang"
+          ],
+          "side_b": [
+            "Prashant Vurikiti [2]"
+          ],
+          "winner": "A",
+          "games": [
+            [
+              15,
+              12
+            ],
+            [
+              15,
+              8
+            ]
+          ],
+          "points_to_win": 15
+        },
+        {
+          "status": "bye",
+          "event": "DXD",
+          "side_b": [
+            "Prashant Vurikiti",
+            "Ashlesha Atrey"
+          ]
+        },
+        {
+          "status": "bye",
+          "event": "EMD",
+          "side_a": [
+            "Abhiram Dronavalli",
+            "Prashant Vurikiti"
+          ]
+        }
+      ]
+    }
+  ]
+}
