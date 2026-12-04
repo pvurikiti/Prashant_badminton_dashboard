@@ -723,9 +723,10 @@ BRACKET_INSPECT = r"""(player) => {
     const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
     const own = el => {
         const text = normalize(el.innerText || "");
-        return text === target || text === reversed || new RegExp("^" + target + " \\d+$").test(text);
+        return text === target || text === reversed || (text.startsWith(target + " ") && /^\d+$/.test(text.slice(target.length+1))) || (text.startsWith(reversed + " ") && /^\d+$/.test(text.slice(reversed.length+1)));
     };
-    const nodes = [...root.querySelectorAll("*")].filter(el => shown(el) && own(el));
+    const nodes = [...root.querySelectorAll("*")].filter(el =>
+        shown(el) && !el.closest('header,nav,.masthead,.masthead__user,.dropdown') && own(el));
     const leaves = nodes.filter(el => !nodes.some(other => el !== other && el.contains(other)));
     const describe = el => {
         const r = el.getBoundingClientRect();
@@ -739,6 +740,9 @@ BRACKET_INSPECT = r"""(player) => {
     return {
         header: (root.innerText || "").split("\n").map(x=>x.trim()).filter(x =>
             /^(?:elimination|size\s+\d+|round robin|group|draw|consolation|matches)$/i.test(x)).slice(0,20),
+        playerText: (root.innerText || "").split("\n").map(x=>x.trim()).filter(x =>
+            x.toLowerCase().includes(target.split(" ").slice(-1)[0])).slice(0,20),
+        bracketHints: [...root.querySelectorAll('[class*="bracket" i],[class*="draw" i],[class*="round" i]')].filter(shown).slice(0,25).map(el => ({tag:el.tagName, className:String(el.className).slice(0,160), children:el.children.length})),
         matches: leaves.slice(0,10).map(el => {
             const chain = [];
             for (let parent = el; parent && parent !== root && chain.length < 12; parent = parent.parentElement) {
@@ -768,13 +772,21 @@ def inspect_draws(page, args, identifier, entry):
         if not related_page(page.url, identifier, DRAW):
             raise BrowserImportError("The draw redirected outside the tournament.")
         evidence = None
-        for attempt in range(10):
+        for attempt in range(30):
             evidence = page.evaluate(BRACKET_INSPECT, args.player)
             if evidence["matches"]:
                 break
             page.wait_for_timeout(500)
         print("\nDRAW:", event, urlsplit(page.url).path)
         print(json.dumps(evidence, ensure_ascii=False))
+        if not evidence["matches"]:
+            # The bracket might render in a same-site child frame.
+            for frame in page.frames:
+                if frame == page.main_frame or not same_site(frame.url):
+                    continue
+                print("FRAME:", urlsplit(frame.url).path)
+                print(json.dumps(frame.evaluate(BRACKET_INSPECT, args.player), ensure_ascii=False))
+            print("No bracket entries identified; account header excluded.")
         print("END DRAW")
 
 
