@@ -2,6 +2,8 @@ name: Tournament results synchronization
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dev/tournament-results-sync]
   pull_request:
     paths:
       - ".github/workflows/tournament-sync.yml"

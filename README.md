@@ -107,7 +107,7 @@ its proxy, so direct access was not verified from this runner.
 · [BWF integration reference](https://www.internationalbadminton.org/file.aspx-id-529943-dl-1.pdf#page=11)
 
 The GitHub Actions workflow runs offline tests and a fixture preview on relevant
-pull requests and manual dispatch. Its schedule is commented out, and the workflow has
+pull requests, development branch pushes and manual dispatch. Its schedule is commented out, and the workflow has
 read-only repository permissions. Unattended operation requires a supported
 source confirmed by Tournament Software or the relevant federation, with
 both player/tournament discovery and finalized results. Once access is
