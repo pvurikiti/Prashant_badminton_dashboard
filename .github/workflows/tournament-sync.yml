@@ -1,0 +1,27 @@
+name: Tournament results synchronization
+
+on:
+  workflow_dispatch:
+  # Enable only after adding and validating a supported discovery/results adapter.
+  # schedule:
+  #   - cron: "17 14 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tournament-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run synchronization tests
+        run: python -m unittest discover -s tests -v
+      - name: Preview the verified November 2026 event fixture
+        run: python sync_results.py tests/fixtures/2026_hndrd_bay.json --dry-run
