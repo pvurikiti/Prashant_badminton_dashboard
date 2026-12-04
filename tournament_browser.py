@@ -3,15 +3,13 @@
 import argparse
 from contextlib import contextmanager
 from datetime import date
-import fcntl
 import json
-import os
 from pathlib import Path
 import re
-import stat
 import sys
 from urllib.parse import parse_qs, urlsplit
 
+from sync_files import file_lock, private_profile_directory
 from sync_results import MONTHS, clean, dataset_lock, name_key, plan, replace_dataset
 
 HOME = "https://www.tournamentsoftware.com/"
@@ -353,27 +351,9 @@ def retrieve(page, args):
 
 @contextmanager
 def local_profile():
-    home = Path.home().resolve()
-    repo = Path(__file__).resolve().parent
-    if home == repo or repo in home.parents or any(
-        (parent / ".git").is_file() or (parent / ".git" / "HEAD").is_file()
-        for parent in (home, *home.parents)
-    ):
-        raise BrowserImportError("The browser profile must live outside a Git checkout.")
-    profile = home / ".badminton-tournamentsoftware"
-    profile.mkdir(mode=0o700, exist_ok=True)
-    info = profile.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-        raise BrowserImportError("The browser profile must be a private, owner-only directory (mode 0700).")
-    directory = os.open(profile, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        try:
-            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise BrowserImportError("Another browser import is using the local profile.") from error
+    profile = private_profile_directory()
+    with file_lock(profile / ".sync.lock", timeout=0):
         yield profile
-    finally:
-        os.close(directory)
 
 
 def import_feed(feed, args):

@@ -11,7 +11,7 @@ represented as `Walkover` and count toward the dashboard's win/loss totals.
 
 ## Run locally
 
-Use Python 3.10+ on Linux or macOS. The importer uses the standard library.
+Use Python 3.10+ on Windows 11, Linux or macOS. The importer uses the standard library.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -106,8 +106,8 @@ its proxy, so direct access was not verified from this runner.
 · [Organizer documentation](https://support.tournamentsoftware.com/en/match-overview-and-scheduling)
 · [BWF integration reference](https://www.internationalbadminton.org/file.aspx-id-529943-dl-1.pdf#page=11)
 
-The GitHub Actions workflow currently runs the local tests and fixture preview
-on manual dispatch. Its schedule is commented out, and the workflow has
+The GitHub Actions workflow runs offline tests and a fixture preview on relevant
+pull requests and manual dispatch. Its schedule is commented out, and the workflow has
 read-only repository permissions. Unattended operation requires a supported
 source confirmed by Tournament Software or the relevant federation, with
 both player/tournament discovery and finalized results. Once access is
@@ -126,8 +126,40 @@ validate a score or reconcile the parsed matches with the published
 win/loss total. It retains the site's round label when visible and uses
 `Main Draw` when the player page omits a more specific main-bracket stage.
 
-Install the optional browser dependencies on a Linux or macOS machine with
-a graphical desktop and a working Chromium sandbox:
+### Windows 11 PowerShell
+
+Install a native Python 3.12 release from [python.org](https://www.python.org/downloads/windows/)
+if Python 3.12 is missing. Open PowerShell and run these commands from the
+parent folder where you want to place the checkout. If you already have a
+checkout, start there and switch to the development branch.
+
+```powershell
+git clone --branch dev/tournament-results-sync https://github.com/pvurikiti/Prashant_badminton_dashboard.git
+Set-Location .\Prashant_badminton_dashboard
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-browser.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -X utf8 .\tournament_browser.py --login
+.\.venv\Scripts\python.exe -X utf8 .\tournament_browser.py --year 2026 --tournament "HNDRD Bay Badminton Championships" --dry-run
+```
+
+The commands call the virtual environment's Python directly, so PowerShell
+activation and execution-policy changes are unnecessary. After setup,
+double-click `tournament-sync.cmd` in File Explorer to sign in or preview
+the current year's entries. The launcher offers preview and login only. Use
+the PowerShell command to select a specific year or tournament.
+
+On Windows, Chromium's profile lives in
+`%LOCALAPPDATA%\.badminton-tournamentsoftware`. It is created with an
+owner-only Windows access control list and the importer rejects an existing
+profile with broader permissions or a profile path that is a junction or link.
+Use a local drive supporting Windows ACLs. The browser uses its normal Windows
+session storage.
+
+### Linux and macOS
+
+Install the optional browser dependencies on a machine with a graphical
+desktop and a working Chromium sandbox:
 
 ```sh
 python -m pip install -r requirements-browser.txt
@@ -143,9 +175,9 @@ it can open **My entries** before closing the browser. If the account menu
 has a different accessible name, add `--profile-label "Your menu label"` to
 both commands. Repeat `--login` when the website expires the session.
 
-Chromium keeps its dedicated profile in
-`~/.badminton-tournamentsoftware/`, outside the repository, in a directory
-restricted to the local user. The CLI takes no credentials and does not
+On Linux and macOS, Chromium keeps its dedicated profile in
+`~/.badminton-tournamentsoftware/`. Both profile locations are outside the
+repository and restricted to the local user. The CLI takes no credentials and does not
 export browser state or save screenshots or traces. Keep the profile on
 your machine and out of backups or uploads shared with others. The directory
 is ignored by Git if copied into the checkout. Sign out in the browser or
@@ -171,7 +203,16 @@ BADMINTON_BROWSER_TEST=1 python -m unittest discover -s tests -v
 
 The browser adapter accepts a Playwright page and returns the existing feed
 format, so the retrieval and merge can be tested separately. The Actions
-workflow uses only offline fixtures. Live cloud use requires validating the
+workflow uses only offline fixtures and tests on Windows, macOS and Linux.
+To run the browser suite from Windows PowerShell after installing Chromium:
+
+```powershell
+$env:BADMINTON_BROWSER_TEST = "1"
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s tests -v
+Remove-Item Env:BADMINTON_BROWSER_TEST
+```
+
+Live cloud use requires validating the
 signed-in flow and confirming the provider permits unattended execution and
 offers a suitable runner authentication method. No authenticated session
 is transferred to GitHub, and scheduled retrieval remains disabled.

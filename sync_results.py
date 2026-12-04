@@ -2,9 +2,8 @@
 
 import argparse
 from collections import Counter, defaultdict
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from datetime import date, datetime
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,8 @@ import re
 import stat
 import tempfile
 import unicodedata
+
+from sync_files import file_lock
 
 FIELDS = ("tournament", "date", "location", "event", "partner", "round",
           "opponents", "score", "result")
@@ -282,28 +283,24 @@ def plan(history, feed, player, aliases=()):
 
 
 def replace_dataset(path, rows):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as output:
-        temp = Path(output.name)
-        try:
-            os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
+    output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            if os.name != "nt":
+                os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
             json.dump(rows, output, ensure_ascii=False, indent=2)
             output.write("\n")
             output.flush()
             os.fsync(output.fileno())
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-
-
-@contextmanager
-def dataset_lock(path):
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fcntl.flock(directory, fcntl.LOCK_EX)
-        yield
+        # Windows requires the temporary file handle to be closed before replacement.
+        os.replace(temp, path)
     finally:
-        os.close(directory)
+        temp.unlink(missing_ok=True)
+
+
+def dataset_lock(path):
+    return file_lock(path.with_name(path.name + ".sync.lock"))
 
 
 def main(argv=None):
@@ -319,7 +316,7 @@ def main(argv=None):
     path = args.dataset.resolve()
     try:
         feed = json.loads(args.feed.read_text(encoding="utf-8"))
-        # Lock the directory across read/merge/replace so concurrent writers see the latest file.
+        # Hold the lock across read, merge and replacement.
         with dataset_lock(path) if args.apply else nullcontext():
             history = json.loads(path.read_text(encoding="utf-8"))
             report = plan(history, feed, args.player, args.alias)

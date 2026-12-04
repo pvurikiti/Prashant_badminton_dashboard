@@ -125,9 +125,14 @@ class BrowserWorkflowTests(unittest.TestCase):
             go(self.page, HOST + "/blocked")
 
     def test_profile_reuses_local_session(self):
-        with tempfile.TemporaryDirectory() as directory, patch("pathlib.Path.home", return_value=Path(directory)):
+        with tempfile.TemporaryDirectory() as directory, patch("pathlib.Path.home", return_value=Path(directory)), patch.dict(
+            os.environ, {"LOCALAPPDATA": directory}
+        ):
             with local_profile() as profile:
-                self.assertEqual(profile.stat().st_mode & 0o777, 0o700)
+                if os.name == "nt":
+                    self.assertEqual(profile.parent, Path(directory).resolve())
+                else:
+                    self.assertEqual(profile.stat().st_mode & 0o777, 0o700)
                 first = self.playwright.chromium.launch_persistent_context(
                     str(profile), executable_path=self.browser_path, headless=True
                 )

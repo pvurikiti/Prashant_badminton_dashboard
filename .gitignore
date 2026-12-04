@@ -3,3 +3,5 @@ __pycache__/
 .badminton-tournamentsoftware/
 playwright/.auth/
 storage-state*.json
+*.sync.lock
+.venv/
