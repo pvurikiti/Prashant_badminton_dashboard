@@ -70,10 +70,11 @@ def event_key(value):
 
 def round_label(value):
     value = key(value)
+    value = re.sub(r"^(?:main draw|finals bracket) (?=(?:round of|quarter|semi|final))", "", value)
     consolation = re.match(r"^(?:cons|consolation) ", value)
     if consolation:
         value = value[consolation.end():]
-    value = re.sub(r"\br ?(64|32|16)\b", r"round of \1", value)
+    value = re.sub(r"\br ?(128|64|32|16)\b", r"round of \1", value)
     value = re.sub(r"\b(?:qf|quarter ?finals?)\b", "quarter final", value)
     value = re.sub(r"\b(?:sf|semi ?finals?)\b", "semi final", value)
     if value in {"f", "finals"}:
@@ -211,16 +212,18 @@ def plan(history, feed, player, aliases=()):
         raise ValueError("invalid player or alias")
     index = defaultdict(list)
     main_draw = defaultdict(list)
+    pairings = defaultdict(list)
     titles = defaultdict(list)
     for row in history:
         start, end = history_dates(row["date"])
         match_key = identity(row, start.year)
         titles[match_key[0]].append((start, end, row["tournament"]))
         index[match_key].append((start, end, row))
+        pairings[match_key[:2] + match_key[3:]].append((start, end, match_key[2], row))
         bracket_key = main_draw_identity(match_key)
         if bracket_key is not None:
             main_draw[bracket_key].append((start, end, match_key[2], row))
-    additions, errors, skipped = [], [], Counter()
+    additions, errors, unresolved, skipped = [], [], [], Counter()
     for i, tournament in enumerate(feed["tournaments"], 1):
         try:
             status = key(tournament["status"])
@@ -268,18 +271,47 @@ def plan(history, feed, player, aliases=()):
                     ]
                     if len(existing) > 1:
                         raise ValueError("ambiguous match with an unspecified main-draw round")
+                unknown_round = match_key[2].endswith("unknown round")
+                if not existing:
+                    # Missing stages can establish a duplicate only for one matching pairing.
+                    existing = [
+                        old for first, last, stage, old in pairings[match_key[:2] + match_key[3:]]
+                        if first.year == start.year and first <= end and start <= last
+                        and (unknown_round or stage.endswith("unknown round"))
+                        and (not match_key[2].startswith("consolation ") or stage.startswith("consolation ")
+                             or stage == "unknown round")
+                        and (stage != "consolation unknown round" or match_key[2].startswith("consolation ")
+                             or match_key[2] == "unknown round")
+                    ]
+                    if len(existing) > 1:
+                        raise ValueError("ambiguous match with an unverified round")
                 if existing:
                     if all(result_signature(old) == result_signature(row) for old in existing):
                         skipped["duplicate"] += 1
                         continue
                     raise ValueError("conflicting result for an existing match")
+                if unknown_round:
+                    unresolved.append(row)
+                    raise ValueError(f"round unavailable for {title}, {row['event']} vs {row['opponents']}")
+                same_score = [
+                    old for first, last, stage, old in pairings[match_key[:2] + match_key[3:]]
+                    if first.year == start.year and first <= end and start <= last
+                    and stage.startswith("consolation ") == match_key[2].startswith("consolation ")
+                    and result_signature(old) == result_signature(row)
+                ]
+                if same_score:
+                    raise ValueError(f"matching teams and score under a different historical round: {same_score[0]['round']}")
                 index[match_key].append((start, end, row))
+                pairings[match_key[:2] + match_key[3:]].append((start, end, match_key[2], row))
                 if bracket_key is not None:
                     main_draw[bracket_key].append((start, end, match_key[2], row))
                 additions.append(row)
             except (KeyError, TypeError, ValueError) as error:
                 errors.append(f"tournament {i}, match {j}: {error}")
-    return {"new_records": additions, "skipped": dict(skipped), "errors": errors}
+    report = {"new_records": additions, "skipped": dict(skipped), "errors": errors}
+    if unresolved:
+        report["unresolved_rounds"] = unresolved
+    return report
 
 
 def replace_dataset(path, rows):

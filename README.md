@@ -118,13 +118,20 @@ before adding an update step that proposes dataset changes for review.
 
 ## Local Playwright prototype
 
-The browser prototype follows **Profile → My entries → year → tournament →
-Players → your player entry**. It reads the rendered HTML, then sends the
-results to the same validation and append logic as the file importer. Dry run
-is the default. The browser run stops if it cannot identify one player,
-validate a score or reconcile the parsed matches with the published
-win/loss total. It retains the site's round label when visible and uses
-`Main Draw` when the player page omits a more specific main-bracket stage.
+The local browser follows **Profile → My entries → year → tournament →
+Players → your player entry**. It follows visible **Next** controls within the
+selected year and scans each discovered tournament once. It stops if it
+cannot identify one player, validate a score or reconcile the parsed matches
+with the published win/loss total.
+
+A stage can come from an explicit player-row label or the linked draw. The
+draw lookup requires both teams, their aligned game scores (or a walkover
+marker), and one explicit stage associated with that match. `Main Draw` is a
+bracket label. A result without a verified stage can match one existing
+historical record, and a new result with no verified stage appears under
+`unresolved_rounds` in the preview and blocks the write. Conflicting results
+and the same pairing and score under a different known stage also block the
+write. Existing history stays intact.
 
 ### Windows 11 PowerShell
 
@@ -145,9 +152,19 @@ py -3.12 -m venv .venv
 
 The commands call the virtual environment's Python directly, so PowerShell
 activation and execution-policy changes are unnecessary. After setup,
-double-click `tournament-sync.cmd` in File Explorer to sign in or preview
-the current year's entries. The launcher offers preview and login only. Use
-the PowerShell command to select a specific year or tournament.
+double-click `tournament-sync.cmd` in File Explorer. Press **S** for the current
+year, **H** for a historical year, or **L** to refresh an expired sign-in. The
+launcher previews the batch and defaults to exiting with no changes. Press
+**A** to append locally, or **P** to append, commit only the dataset, and push
+to `dev/tournament-results-sync`. The publish option requires a clean dataset,
+an empty Git staging area, and the dashboard repository as `origin`. It uses
+your existing Git credentials. A rejected push leaves the commit locally
+for review and retry. Update your development checkout before syncing if the
+remote branch has advanced.
+
+PowerShell users can run the same review flow with
+`.\.venv\Scripts\python.exe -X utf8 .	ournament_browser.py --year 2026 --review`.
+Add `--tournament` to narrow the review to one event.
 
 On Windows, Chromium's profile lives in
 `%LOCALAPPDATA%\.badminton-tournamentsoftware`. It is created with an
@@ -184,18 +201,31 @@ is ignored by Git if copied into the checkout. Sign out in the browser or
 remove the dedicated profile to end local reuse.
 
 Use `--tournament` to narrow a preview or omit it to try the visible entries
-for the selected year. If the tournament page does not specify a recognized
-scoring format, supply the confirmed `--points-to-win 15` or `21`. Use
+for the selected year. If the tournament page omits the scoring format, the
+adapter validates each completed score against both supported point targets.
+If exactly one target cannot be established, narrow the run to the tournament
+and supply its confirmed `--points-to-win 15` or `21`. Use
 `--consolation-games-to-win 1` where the organizer specifies one-game
 consolation. After reviewing the dry run, replace `--dry-run` with `--apply`
 to append validated results locally. `--dataset` can point to a copy for
 testing. Expired login, challenges and access denials stop automated retrieval.
 
-The authenticated **My entries** selectors remain unverified against a live
-signed-in account. The offline Chromium test serves simulated HTML for that
-navigation and renders the published November event fixture as match rows.
-It tests extraction and compares the resulting records with the file
-importer. Enable the browser tests locally with:
+The Surface dry run reported 11 played HNDRD matches (8 wins, 3 losses) and two
+byes. Exact stage lookup and year-wide pagination were exercised with
+simulated Chromium pages. The test draw stage names are synthetic. Run this
+read-only check on the Surface to verify round labels against the live draw
+pages:
+
+```powershell
+.\.venv\Scripts\python.exe -X utf8 .	ournament_browser.py --year 2026 --tournament "HNDRD Bay Badminton Championships" --dry-run
+```
+
+Compare the preview with the corresponding linked draws. When the preview
+reports an unresolved stage, the visible match and its round header in a
+sanitized DOM snippet can help extend the parser. Keep authentication state,
+headers, and browser profile files out of shared fixtures.
+
+Enable the browser tests locally with:
 
 ```sh
 BADMINTON_BROWSER_TEST=1 python -m unittest discover -s tests -v

@@ -10,13 +10,18 @@ import unittest
 from unittest.mock import patch
 
 from sync_results import plan
-from tournament_browser import BrowserImportError, discover, go, local_profile, parse_match, retrieve
+from tournament_browser import BrowserImportError, discover, go, exact_round, local_profile, parse_match, retrieve
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "https://www.tournamentsoftware.com"
 TOURNAMENT = "/tournament/1EB36537-8088-4C57-87B2-6DB1B834C292"
 FIXTURE = ROOT / "tests/fixtures/2026_hndrd_bay.json"
 PLAYER = "Prashant Vurikiti"
+OTHER = "/tournament/a4c41815-b52f-4f18-a739-124567891234"
+DRAW_NUMBERS = {"DXD": 19, "EMD": 21, "EMS": 23}
+# Explicit synthetic stage labels exercise DOM association, not actual HNDRD stages.
+TEST_STAGES = ("Quarter final", "Semi final", "Round of 16", "Round of 32", "Final",
+               "Round of 16", "Quarter final", "Semi final", "Final", "Quarter final", "Semi final")
 
 
 def match_html(match):
@@ -30,7 +35,7 @@ def match_html(match):
     marker = "W" if any(name.startswith(PLAYER) for name in winner) else "L"
     score = " ".join(str(point) for game in match.get("games", []) for point in game)
     return (
-        f'<li><div><a href="{TOURNAMENT}/draw/19">{match["event"]}</a></div>'
+        f'<li><div><a href="{TOURNAMENT}/draw/{DRAW_NUMBERS[match["event"]]}">{match["event"]}</a></div>'
         f'{player_links}<div>{marker}</div><div>{score}</div>'
         '<a href="/head-2-head">H2H</a><div>Fri 11/27/2026 9:30 AM</div></li>'
     )
@@ -43,6 +48,14 @@ class BrowserParsingTests(unittest.TestCase):
         match = parse_match(row, {PLAYER.casefold()}, 15, 1)
         self.assertEqual((match["status"], match["round"], match["winner"]),
                          ("walkover", "Consolation semi final", "A"))
+
+    def test_draw_evidence_requires_exact_scores_and_unique_stage(self):
+        match = {"side_a": [PLAYER], "side_b": ["Opponent"], "games": [[15, 9], [15, 11]]}
+        evidence = {"names": ["Opponent", PLAYER], "text": ["9-15, 11-15"],
+                    "labels": ["Consolation Draw", "QF"]}
+        self.assertEqual(exact_round([evidence], match), "Consolation quarter final")
+        self.assertIsNone(exact_round([{**evidence, "text": ["9-15, 12-15"]}], match))
+        self.assertIsNone(exact_round([evidence, {**evidence, "labels": ["SF"]}], match))
 
     def test_missing_winner_stops(self):
         row = {"event": "EMS", "players": [PLAYER, "Opponent"],
@@ -81,9 +94,17 @@ class BrowserWorkflowTests(unittest.TestCase):
             <nav hidden><a href="/my-entries">My entries</a></nav>
             """
         elif path == "/my-entries":
-            body = '<h1>My entries</h1><a href="/my-entries/2026">2026</a>'
-        elif path == "/my-entries/2026":
-            body = f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
+            body = """<h1>My entries</h1><select aria-label="Year"
+            onchange="location.href='/my-entries?year='+this.value">
+            <option selected>2025</option><option>2026</option></select>"""
+        elif path == "/my-entries?year=2026":
+            body = (f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
+                    '<a href="/my-entries?year=2026&amp;page=2" rel="next">Next</a>')
+        elif path == "/my-entries?year=2026&page=2":
+            body = (f'<h1>My entries</h1><a href="{TOURNAMENT}">{title}</a>'
+                    f'<a href="{OTHER}">Second event</a><button disabled>Next page</button>')
+        elif path == OTHER:
+            body = "<h2>Second event</h2><p>Tournament cancelled</p>"
         elif path == TOURNAMENT:
             body = f"""<h2>{title}</h2><div>F &amp; K Tournaments | Milpitas, U.S.A. Nov 27 to Nov 29</div>
             <a href="{TOURNAMENT}/players">Players</a><p>All events will be playing 3x15.</p>"""
@@ -95,6 +116,18 @@ class BrowserWorkflowTests(unittest.TestCase):
         elif path == TOURNAMENT + "/player/134":
             matches = "".join(match_html(match) for match in self.fixture["matches"])
             body = f"<div>{self.summary}</div><ul>{matches}</ul>"
+        elif path.startswith(TOURNAMENT + "/draw/"):
+            draw = int(path.rsplit("/", 1)[1])
+            rows = []
+            for match, stage in zip(self.fixture["matches"], TEST_STAGES):
+                if DRAW_NUMBERS[match["event"]] != draw:
+                    continue
+                teams = match["side_a"] + match["side_b"]
+                players = "".join(f'<a href="{TOURNAMENT}/player/{i}">{escape(name)}</a><br>'
+                                  for i, name in enumerate(teams))
+                score = ", ".join(f"{a}-{b}" for a, b in match["games"])
+                rows.append(f"<section><h3>{stage}</h3><article>{players}{score}</article></section>")
+            body = "<h2>Main Draw</h2>" + "".join(rows)
         elif path == "/blocked":
             route.fulfill(status=403, content_type="text/html", body="<h1>Access denied</h1>")
             return
@@ -108,11 +141,24 @@ class BrowserWorkflowTests(unittest.TestCase):
         feed = retrieve(self.page, self.args)
         history = json.loads((ROOT / "badminton_data.json").read_text())
         report = plan(history, feed, PLAYER)
-        self.assertEqual(report, plan(history, {"version": 1, "tournaments": [self.fixture]}, PLAYER))
+        expected = plan(history, {"version": 1, "tournaments": [self.fixture]}, PLAYER)
+        for record, stage in zip(expected["new_records"], TEST_STAGES):
+            record["round"] = stage
+        self.assertEqual(report, expected)
         self.assertEqual(len(report["new_records"]), 11)
         self.assertEqual(plan(history + report["new_records"], feed, PLAYER)["new_records"], [])
-        self.assertEqual(self.visited, ["/", "/my-entries", "/my-entries/2026",
-                                        TOURNAMENT, TOURNAMENT + "/players", TOURNAMENT + "/player/134"])
+        self.assertEqual(self.visited, ["/", "/my-entries", "/my-entries?year=2026",
+                                       "/my-entries?year=2026&page=2", TOURNAMENT,
+                                       TOURNAMENT + "/players", TOURNAMENT + "/player/134",
+                                       *(TOURNAMENT + f"/draw/{draw}" for draw in (19, 21, 23))])
+
+    def test_scans_all_pages_in_selected_year(self):
+        self.args.tournament = None
+        go(self.page, HOST + "/")
+        feed = retrieve(self.page, self.args)
+        self.assertEqual(len(feed["tournaments"]), 2)
+        self.assertEqual(feed["tournaments"][1]["status"], "cancelled")
+        self.assertEqual(self.visited.count(TOURNAMENT), 1)
 
     def test_partial_results_stop_the_batch(self):
         self.summary = "Win-Loss 9-3 (12)"

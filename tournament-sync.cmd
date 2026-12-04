@@ -8,15 +8,25 @@ if not exist "%SYNC_PYTHON%" (
     exit /b 1
 )
 
-choice /C LP /N /M "[L] Sign in   [P] Preview this year's tournament results: "
-if errorlevel 3 exit /b 1
-if errorlevel 2 (
-    "%SYNC_PYTHON%" -X utf8 "%~dp0tournament_browser.py" --dry-run
-) else if errorlevel 1 (
-    "%SYNC_PYTHON%" -X utf8 "%~dp0tournament_browser.py" --login
-) else (
-    exit /b 1
-)
+choice /C SHL /N /M "[S] Sync current year   [H] Scan a historical year   [L] Sign in: "
+if errorlevel 4 exit /b 1
+if errorlevel 3 goto login
+if errorlevel 2 goto historical
+if errorlevel 1 goto sync
+exit /b 1
+
+:historical
+"%SYNC_PYTHON%" -X utf8 "%~dp0tournament_browser.py" --review --prompt-year
+goto finish
+
+:sync
+"%SYNC_PYTHON%" -X utf8 "%~dp0tournament_browser.py" --review
+goto finish
+
+:login
+"%SYNC_PYTHON%" -X utf8 "%~dp0tournament_browser.py" --login
+
+:finish
 set "SYNC_EXIT=%ERRORLEVEL%"
 echo.
 pause

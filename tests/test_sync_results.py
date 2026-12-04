@@ -62,6 +62,28 @@ class SyncTests(unittest.TestCase):
         self.match["round"] = "Consolation round of 32"
         self.assertEqual(len(plan(self.history + [row], self.feed, PLAYER)["new_records"]), 1)
 
+    def test_unknown_round_can_identify_a_duplicate_but_cannot_create_a_record(self):
+        self.event["matches"] = [self.match]
+        self.match["round"] = "Quarter final"
+        row, = plan(self.history, self.feed, PLAYER)["new_records"]
+        self.match["round"] = "Unknown round"
+        report = plan(self.history, self.feed, PLAYER)
+        self.assertEqual(report["new_records"], [])
+        self.assertIn("round unavailable", report["errors"][0])
+        self.assertEqual(report["unresolved_rounds"][0]["score"], row["score"])
+        self.assertEqual(plan(self.history + [row], self.feed, PLAYER)["skipped"], {"duplicate": 1})
+        self.match["games"][0] = [15, 12]
+        self.assertIn("conflicting result", plan(self.history + [row], self.feed, PLAYER)["errors"][0])
+
+    def test_same_score_for_a_different_known_stage_requires_review(self):
+        self.event["matches"] = [self.match]
+        self.match["round"] = "Quarter final"
+        row, = plan(self.history, self.feed, PLAYER)["new_records"]
+        self.match["round"] = "Semi final"
+        report = plan(self.history + [row], self.feed, PLAYER)
+        self.assertEqual(report["new_records"], [])
+        self.assertIn("different historical round", report["errors"][0])
+
     def test_consolation_walkover_and_skips(self):
         self.match.update(round="Cons. QF", status="walkover", games=[])
         self.event["matches"] = [

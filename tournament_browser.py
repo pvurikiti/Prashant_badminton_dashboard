@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 import re
 import sys
-from urllib.parse import parse_qs, urlsplit
+from subprocess import CalledProcessError
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from sync_files import file_lock, private_profile_directory
-from sync_results import MONTHS, clean, dataset_lock, name_key, plan, replace_dataset
+from sync_review import review
+from sync_results import MONTHS, clean, dataset_lock, name_key, plan, replace_dataset, round_label, score_label
 
 HOME = "https://www.tournamentsoftware.com/"
 HOSTS = {"www.tournamentsoftware.com", "tournamentsoftware.com"}
@@ -154,9 +156,7 @@ def select_year(page, year):
         )
 
 
-def discover(page, year, profile_label, tournament_filter, player):
-    my_entries(page, profile_label, player)
-    select_year(page, year)
+def entry_page(page):
     # Allow both full navigation and a year control that updates the list in place.
     page.wait_for_load_state("domcontentloaded")
     scope = page_root(page)
@@ -165,8 +165,49 @@ def discover(page, year, profile_label, tournament_filter, player):
     ).first.wait_for(state="visible")
     check_page(page)
     entries = entry_links(page)
-    if not entries and not scope.get_by_text(NO_ENTRIES).count():
+    if not entries and not visible(scope.get_by_text(NO_ENTRIES)).count():
         raise BrowserImportError("My entries did not expose recognized tournament links.")
+    return entries
+
+
+def discover(page, year, profile_label, tournament_filter, player):
+    my_entries(page, profile_label, player)
+    select_year(page, year)
+    entries = {}
+    seen = set()
+    while True:
+        current = entry_page(page)
+        fingerprint = (page.url, tuple(current))
+        if fingerprint in seen:
+            raise BrowserImportError("My entries pagination repeated a page.")
+        seen.add(fingerprint)
+        for identifier, entry in current.items():
+            entries.setdefault(identifier, entry)
+        scope = page_root(page)
+        next_page = visible(scope.locator('a[rel="next"]')).or_(
+            named_control(scope, re.compile(r"^Next(?: page)?$", re.I))
+        )
+        if not next_page.count():
+            break
+        control = one(next_page, "next entries page")
+        if (not control.is_enabled() or control.get_attribute("aria-disabled") == "true"
+                or control.locator('xpath=ancestor::*[@aria-disabled="true" or contains(concat(" ", normalize-space(@class), " "), " disabled ")]').count()):
+            break
+        href = control.get_attribute("href")
+        if href:
+            if not same_site(urljoin(page.url, href)):
+                raise BrowserImportError("My entries pagination points off-site.")
+        prior = list(current)
+        origin = page.evaluate("performance.timeOrigin")
+        control.click()
+        page.wait_for_function(
+            r"""({origin, prior}) => performance.timeOrigin !== origin || [...document.links]
+                .filter(a => a.getClientRects().length)
+                .some(a => /\/tournament\/|\/sport\/tournament/i.test(a.href)
+                   && !prior.some(id => a.href.toLowerCase().includes(id)))""",
+            arg={"origin": origin, "prior": prior},
+        )
+        check_page(page)
     if tournament_filter:
         entries = {identifier: link for identifier, link in entries.items()
                    if tournament_filter.casefold() in link["name"].casefold()}
@@ -239,6 +280,7 @@ MATCH_ROWS = r"""() => {
             const players = links.filter(a => route(a, "player"));
             return {
                 event: draw[0].innerText.trim(),
+                draw: draw[0].href,
                 players: players.map(a => a.innerText.trim()),
                 text: parent.innerText
             };
@@ -250,6 +292,11 @@ MATCH_ROWS = r"""() => {
 
 def full_line(text, pattern):
     return re.search(rf"^(?:{pattern})$", text, re.I | re.M)
+
+
+ROUND_PATTERN = (r"(?:consolation\s+|(?:main draw|finals bracket)\s*[-:]\s*)?"
+                 r"(?:round (?:of )?\d+|R(?:128|64|32|16)|QF|SF|F|quarter[ -]?finals?|"
+                 r"semi[ -]?finals?|finals?|group [^\n]+)(?:\s+\([^\n]+\))?")
 
 
 def parse_match(row, names, points, consolation_games):
@@ -286,22 +333,132 @@ def parse_match(row, names, points, consolation_games):
         raise BrowserImportError("A match row lacks a unique player win/loss marker.")
     if len(tokens) % 2 or (not tokens and not walkover):
         raise BrowserImportError("A match row has an unrecognized score.")
-    round_pattern = (r"(?:consolation\s+)?(?:main draw|round of \d+|quarter[ -]?final|"
-                     r"semi[ -]?final|final)(?:\s+\([^\n]+\))?|group [^\n]+")
-    round_match = full_line(text, round_pattern)
-    if not round_match and any("consolation" in line.casefold() for line in lines):
-        raise BrowserImportError("A consolation row has an unrecognized round label.")
-    round_name = round_match[0] if round_match else "Main Draw"
+    labels = {round_label(line) for line in lines if full_line(line, ROUND_PATTERN)}
+    if len(labels) > 1:
+        raise BrowserImportError("A match row has multiple round labels.")
+    if any("consolation" in line.casefold() for line in lines):
+        labels = {label if label.casefold().startswith("consolation") else f"Consolation {label.lower()}"
+                  for label in labels}
+        unknown = "Consolation unknown round"
+    else:
+        unknown = "Unknown round"
+    round_name = next(iter(labels), unknown)
     winner = player_side if markers[0] == "W" else 1 - player_side
+    games = [list(pair) for pair in zip(tokens[::2], tokens[1::2])]
     return {"status": "walkover" if walkover else "completed",
             "event": clean(row["event"]), "round": round_name,
             "side_a": players[:halfway], "side_b": players[halfway:],
-            "winner": "AB"[winner], "games": list(zip(tokens[::2], tokens[1::2])),
+            "winner": "AB"[winner], "games": games,
             "points_to_win": points,
             "games_to_win": consolation_games if round_name.casefold().startswith("consolation") else 2}
 
 
-def extract_results(page, names, points, consolation_games, tournament):
+# Only use labeled containers and table headers. A draw's name or column position
+# alone does not establish a match's round.
+DRAW_EVIDENCE = r"""() => {
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+    const players = el => [...el.querySelectorAll("a[href]")].filter(a => shown(a) &&
+        /\/(?:tournament\/[^/]+\/player\/\d+|sport\/player\.aspx)\/?$/i.test(new URL(a.href).pathname));
+    const heading = el => el.querySelector(":scope > :is(h1,h2,h3,h4,h5,h6,[role=heading],header)");
+    const root = document.querySelector("main") || document.body;
+    const headings = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]")].filter(shown);
+    return [...root.querySelectorAll("tr, td, li, div, article, section, [role=row]")].filter(shown).flatMap(el => {
+        const links = players(el);
+        if (![2, 4].includes(links.length)) return [];
+        const names = links.map(a => a.innerText.trim());
+        const labels = new Set();
+        for (let parent = el; parent && parent !== root; parent = parent.parentElement) {
+            const label = heading(parent);
+            if (label && shown(label)) labels.add(label.innerText.trim());
+            const labelled = parent.getAttribute("aria-labelledby");
+            if (labelled) for (const id of labelled.split(/\s+/)) {
+                const node = document.getElementById(id);
+                if (node && shown(node)) labels.add(node.innerText.trim());
+            }
+            if (parent.matches("td")) {
+                const table = parent.closest("table");
+                const linked = (parent.getAttribute("headers") || "").split(/\s+/);
+                for (const id of linked) {
+                    const cell = document.getElementById(id);
+                    if (cell && shown(cell)) labels.add(cell.innerText.trim());
+                }
+                for (const row of table?.tHead?.rows || []) {
+                    if (parent.colSpan !== 1 || [...row.cells].some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1))
+                        continue;
+                    const header = row.cells[parent.cellIndex];
+                    if (header && shown(header)) labels.add(header.innerText.trim());
+                }
+            }
+        }
+        const text = el.innerText.split(/\r?\n/).map(line => line.trim());
+        const scoreLines = [...el.querySelectorAll("[class~='score'], [class~='match-score'], [aria-label='Score' i]")]
+            .filter(node => shown(node) && !node.parentElement.closest("[class~='score'], [class~='match-score'], [aria-label='Score' i]"))
+            .map(node => node.innerText.trim());
+        return [{names, labels: [...labels], text, scoreLines}];
+    });
+}"""
+
+
+def exact_round(evidence, match):
+    teams = [sorted(map(name_key, match[side])) for side in ("side_a", "side_b")]
+    games = tuple((a, b) for a, b in match["games"])
+    labels = set()
+    for candidate in evidence:
+        names = list(map(name_key, candidate["names"]))
+        size = len(teams[0])
+        sides = [sorted(names[:size]), sorted(names[size:])]
+        if sides == teams:
+            expected = games
+        elif sides == teams[::-1]:
+            expected = tuple((b, a) for a, b in games)
+        else:
+            continue
+        scores = tuple((int(a), int(b)) for line in candidate["text"] if
+                       re.fullmatch(r"(?:\d{1,2}\s*[-–]\s*\d{1,2}[,; ]*)+", line)
+                       for a, b in re.findall(r"(\d{1,2})\s*[-–]\s*(\d{1,2})", line))
+        if not scores:
+            # Some layouts render scores as separate cells inside an explicit score element.
+            numeric = " ".join(candidate.get("scoreLines", []))
+            if re.fullmatch(r"(?:\d{1,2}[\s,;–-]*)+", numeric):
+                points = [int(point) for point in re.findall(r"\d{1,2}", numeric)]
+                if len(points) % 2 == 0:
+                    scores = tuple(zip(points[::2], points[1::2]))
+        if expected:
+            if scores != expected:
+                continue
+        elif scores or not any(full_line(line, r"walkover|w/o") for line in candidate["text"]):
+            continue
+        source_labels = candidate["labels"] + candidate["text"]
+        stages = {round_label(label) for label in source_labels if full_line(label, ROUND_PATTERN)}
+        consolation = any(re.fullmatch(r"consolation(?: draw| bracket)?", label, re.I)
+                          for label in source_labels)
+        if consolation:
+            stages = {stage if stage.casefold().startswith("consolation") else f"Consolation {stage.lower()}"
+                      for stage in stages}
+        labels.update(stages)
+    return next(iter(labels)) if len(labels) == 1 else None
+
+
+def validate_scoring(match, consolation_games):
+    if match["status"] != "completed":
+        return
+    match["games_to_win"] = consolation_games if match["round"].casefold().startswith("consolation") else 2
+    if match["points_to_win"] is not None:
+        return
+    winner = int(match["winner"] == "B")
+    formats = []
+    for target in (15, 21):
+        try:
+            score_label(match["games"], winner, 0, target, match["games_to_win"])
+        except ValueError:
+            continue
+        formats.append(target)
+    if len(formats) != 1:
+        raise BrowserImportError("Could not verify the scoring format from the completed scores. Set --points-to-win for this tournament.")
+    match["points_to_win"] = formats[0]
+
+
+def extract_results(page, names, points, consolation_games, tournament, identifier):
     summary = re.compile(r"^Win[\s–\/-]+Loss\s+\d+\s*[-–]\s*\d+\s*\(\d+\)$", re.I)
     page.get_by_text(summary).first.wait_for()
     check_page(page)
@@ -322,9 +479,24 @@ def extract_results(page, names, points, consolation_games, tournament):
                       for match in recordable)
     if len(recordable) != played or actual_wins != wins or played - actual_wins != losses:
         raise BrowserImportError("Parsed results disagree with the player's published win/loss totals.")
-    # Return the same JSON-compatible score pairs accepted by the local feed contract.
-    for match in recordable:
-        match["games"] = [list(pair) for pair in match["games"]]
+    draws = {}
+    for row, match in zip(rows, matches):
+        if match["status"] not in {"completed", "walkover"}:
+            continue
+        if match["round"].casefold().endswith("unknown round"):
+            href = row["draw"]
+            if not related_page(href, identifier, DRAW):
+                raise BrowserImportError("A player result points to a draw outside the tournament.")
+            if href not in draws:
+                go(page, href)
+                if not related_page(page.url, identifier, DRAW):
+                    raise BrowserImportError("The draw redirected away from the tournament draw.")
+                draws[href] = page.evaluate(DRAW_EVIDENCE)
+            stage = exact_round(draws[href], match)
+            if stage and (not match["round"].casefold().startswith("consolation")
+                          or stage.casefold().startswith("consolation")):
+                match["round"] = stage
+        validate_scoring(match, consolation_games)
     return matches
 
 
@@ -341,10 +513,8 @@ def retrieve(page, args):
         notice = re.search(r"\b(?:3\s*[x×]\s*|best of three to\s+)(15|21)\b",
                            page.locator("body").inner_text(), re.I)
         points = int(notice[1]) if notice else args.points_to_win
-        if points is None:
-            raise BrowserImportError(f"Verify the scoring format for {tournament['name']} and set --points-to-win.")
         open_players(page, identifier, names, args.player)
-        tournament["matches"] = extract_results(page, names, points, args.consolation_games_to_win, tournament)
+        tournament["matches"] = extract_results(page, names, points, args.consolation_games_to_win, tournament, identifier)
         tournaments.append(tournament)
     return {"version": 1, "tournaments": tournaments}
 
@@ -376,7 +546,9 @@ def main(argv=None):
     mode.add_argument("--login", action="store_true", help="sign in interactively in the local browser")
     mode.add_argument("--apply", action="store_true", help="append results after successful validation")
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    mode.add_argument("--review", action="store_true", help="preview and prompt before applying or publishing")
     parser.add_argument("--year", type=int, default=date.today().year)
+    parser.add_argument("--prompt-year", action="store_true", help="ask for a year before launching the browser")
     parser.add_argument("--tournament", help="filter titles discovered in My entries")
     parser.add_argument("--profile-label", help="exact accessible label of your profile menu")
     parser.add_argument("--player", default="Prashant Vurikiti")
@@ -385,6 +557,13 @@ def main(argv=None):
     parser.add_argument("--consolation-games-to-win", type=int, choices=(1, 2), default=2)
     parser.add_argument("--dataset", type=Path, default=Path(__file__).with_name("badminton_data.json"))
     args = parser.parse_args(argv)
+    if args.prompt_year:
+        try:
+            args.year = int(input("Tournament year (YYYY): ").strip())
+        except (EOFError, ValueError):
+            parser.exit(1, "Enter a four-digit year.\n")
+    if not 1900 <= args.year <= 9998:
+        parser.error("year must be between 1900 and 9998")
     try:
         from playwright.sync_api import Error as PlaywrightError, sync_playwright
     except ImportError:
@@ -409,9 +588,11 @@ def main(argv=None):
                 feed = retrieve(page, args)
             finally:
                 context.close()
-        return import_feed(feed, args)
+        return review(feed, args) if args.review else import_feed(feed, args)
     except (BrowserImportError, EOFError, OSError, ValueError) as error:
         print(f"Browser synchronization stopped. {error}", file=sys.stderr)
+    except CalledProcessError as error:
+        print(f"Git operation failed ({error.returncode}). Check the working tree before retrying.", file=sys.stderr)
     except PlaywrightError:
         print("Browser synchronization stopped. A page or control was unavailable. Check login, "
               "the current site layout, and browser installation. See README.md.", file=sys.stderr)
